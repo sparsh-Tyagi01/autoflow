@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/axios'
 import { useAuthStore } from '@/store/auth-store'
+import Link from 'next/link'
 import Sidebar from '@/components/layout/sidebar'
 
 export default function DashboardLayout({
@@ -27,8 +28,13 @@ export default function DashboardLayout({
   if (failed) return <button onClick={() => location.reload()}>Connection failed. Retry</button>
   if (!ready) return <p role="status">Loading workspace…</p>
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
       <Sidebar />
+      <nav aria-label="Workspace" className="flex gap-4 overflow-x-auto border-b p-3 text-sm capitalize md:hidden">
+        {['chat','agents','knowledge','workflows','analytics','settings'].map(route=>
+          <Link key={route} href={'/'+route}>{route}</Link>)}
+        <button onClick={async()=>{await api.post('/auth/logout');location.replace('/login')}}>Logout</button>
+      </nav>
 
       <main className="flex-1 overflow-auto">
         {children}

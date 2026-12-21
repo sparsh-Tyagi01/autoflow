@@ -29,8 +29,15 @@ async def stream(request: AgentRequest):
 @router.post("/run")
 async def run(request: AgentRequest):
     async def collect():
-        return "".join([item.get("token", "") async for item in events(request)])
+        tokens = []
+        usage = {}
+        async for item in events(request):
+            if "token" in item:
+                tokens.append(item["token"])
+            if item.get("done"):
+                usage = item["usage"]
+        return {"response": "".join(tokens), "usage": usage}
     try:
-        return {"response": await asyncio.wait_for(collect(), 115)}
+        return await asyncio.wait_for(collect(), 115)
     except Exception:
         raise HTTPException(502, "Generation failed") from None

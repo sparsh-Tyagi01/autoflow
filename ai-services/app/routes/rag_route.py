@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from typing import Annotated
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import Body, APIRouter, Form, HTTPException, UploadFile
 
 from app.rag.services.retrieval_service import delete_document, index_document
 
@@ -43,3 +43,9 @@ def upload(file: UploadFile, user_id: Identifier, upload_id: Identifier,
 def remove(user_id: str, upload_id: str):
     delete_document(user_id, upload_id)
     return {"deleted": True}
+
+
+@router.post("/search")
+def search(user_id: Annotated[str, Body()], query: Annotated[str, Body()]):
+    from app.rag.services.retrieval_service import retrieve_context
+    return {"context": retrieve_context(query, user_id)}

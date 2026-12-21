@@ -1,8 +1,11 @@
 import { Queue, Worker, Job } from 'bullmq'
 
 import fs from 'fs'
-import { ai, resolveProvider } from './providers'
+import { createRun, executeRun } from './runs'
+import { Run } from '../models/run.model'
+import { ai } from './providers'
 import { Workflow } from '../models/workflow.model'
+import { Analytics } from '../models/analytics.model'
 import { Upload } from '../models/upload.model'
 import { emitNotification, getIO } from '../socket/socket'
 
@@ -49,7 +52,10 @@ export function startIngestionWorker() {
     'document-ingestion',
     async (job: Job<IngestionJobData>) => {
       const { uploadId, filePath, originalName, userId } = job.data
-      console.log(`[Queue Worker] Processing job ${job.id} for file: ${originalName}`)
+      const started = Date.now()
+      console.log(
+        `[Queue Worker] Processing job ${job.id} for file: ${originalName}`,
+      )
 
       try {
         if (!fs.existsSync(filePath)) {
@@ -59,20 +65,33 @@ export function startIngestionWorker() {
         const upload = await Upload.findOne({ _id: uploadId, userId })
         if (!upload) return
         const formData = new FormData()
-        formData.append('file', new Blob([await fs.promises.readFile(filePath)]), originalName)
+        formData.append(
+          'file',
+          new Blob([await fs.promises.readFile(filePath)]),
+          originalName,
+        )
         formData.append('user_id', userId)
         formData.append('upload_id', uploadId)
-        if (upload.agentId) formData.append('agent_id', upload.agentId.toString())
+        if (upload.agentId)
+          formData.append('agent_id', upload.agentId.toString())
         const aiResponse = await ai.post('/rag/upload', formData)
 
         const saved = await Upload.findByIdAndUpdate(uploadId, {
-          status: 'ready', indexVersion: 1, chunks: aiResponse.data.chunks,
+          status: 'ready',
+          indexVersion: 1,
+          chunks: aiResponse.data.chunks,
         })
         if (!saved) {
           await ai.delete('/rag/' + userId + '/' + uploadId)
           return
         }
 
+        await Analytics.create({
+          userId,
+          type: 'rag',
+          latencyMs: Date.now() - started,
+          metadata: { uploadId, chunks: aiResponse.data.chunks },
+        }).catch(() => console.warn('Ingestion record failed'))
         // Notify client via Socket.IO
         try {
           emitNotification(userId, {
@@ -88,11 +107,16 @@ export function startIngestionWorker() {
             chunks: aiResponse.data.chunks || 0,
           })
         } catch (socketErr) {
-          console.warn('[Queue Worker] Failed to send socket notification:', socketErr)
+          console.warn(
+            '[Queue Worker] Failed to send socket notification:',
+            socketErr,
+          )
         }
-
       } catch (error: any) {
-        console.error(`[Queue Worker] Ingestion job ${job.id} failed:`, error.message || error)
+        console.error(
+          `[Queue Worker] Ingestion job ${job.id} failed:`,
+          error.message || error,
+        )
 
         // Update MongoDB Upload status to failed
         await Upload.findByIdAndUpdate(uploadId, {
@@ -113,7 +137,10 @@ export function startIngestionWorker() {
             status: 'failed',
           })
         } catch (socketErr) {
-          console.warn('[Queue Worker] Failed to send socket notification:', socketErr)
+          console.warn(
+            '[Queue Worker] Failed to send socket notification:',
+            socketErr,
+          )
         }
 
         throw new Error('Worker failed') // Re-throw to let BullMQ mark job as failed
@@ -122,7 +149,7 @@ export function startIngestionWorker() {
     {
       connection: connectionOptions,
       concurrency: 2, // Process up to 2 uploads concurrently
-    }
+    },
   )
 
   ingestionWorker.on('completed', (job) => {
@@ -130,7 +157,10 @@ export function startIngestionWorker() {
   })
 
   ingestionWorker.on('failed', (job, err) => {
-    console.error(`[Queue Worker] Job ${job?.id} failed with error:`, err.message)
+    console.error(
+      `[Queue Worker] Job ${job?.id} failed with error:`,
+      err.message,
+    )
   })
 
   console.log('[Queue Worker] Document ingestion background worker started')
@@ -142,6 +172,7 @@ export const workflowExecutionQueue = new Queue('workflow-execution', {
 })
 
 let workflowWorker: Worker | null = null
+let recovery: NodeJS.Timeout | undefined
 
 // Syncs workflow cron schedules in BullMQ
 export async function syncWorkflowSchedule(workflow: any) {
@@ -150,7 +181,9 @@ export async function syncWorkflowSchedule(workflow: any) {
   for (const job of repeatableJobs) {
     if (job.name === workflow._id.toString()) {
       await workflowExecutionQueue.removeRepeatableByKey(job.key)
-      console.log(`[Queue Service] Removed repeatable job for workflow: ${workflow._id}`)
+      console.log(
+        `[Queue Service] Removed repeatable job for workflow: ${workflow._id}`,
+      )
     }
   }
 
@@ -162,12 +195,15 @@ export async function syncWorkflowSchedule(workflow: any) {
       { workflowId: workflow._id.toString() },
       {
         repeat: {
-          pattern: cronPattern, tz: 'UTC',
+          pattern: cronPattern,
+          tz: 'UTC',
         },
         jobId: workflow._id.toString(),
-      }
+      },
     )
-    console.log(`[Queue Service] Scheduled workflow ${workflow._id} with cron: ${cronPattern}`)
+    console.log(
+      `[Queue Service] Scheduled workflow ${workflow._id} with cron: ${cronPattern}`,
+    )
   }
 }
 
@@ -177,108 +213,79 @@ export async function removeWorkflowSchedule(workflowId: string) {
   for (const job of repeatableJobs) {
     if (job.name === workflowId) {
       await workflowExecutionQueue.removeRepeatableByKey(job.key)
-      console.log(`[Queue Service] Removed repeatable job for workflow ID: ${workflowId}`)
+      console.log(
+        `[Queue Service] Removed repeatable job for workflow ID: ${workflowId}`,
+      )
     }
   }
 }
 
-// 4. Start the Workflow Execution Worker
+export async function enqueueRun(runId: string, attempt: number) {
+  try {
+    await workflowExecutionQueue.add(
+      'execute',
+      { runId },
+      {
+        jobId: runId + '-' + attempt,
+        removeOnComplete: 100,
+        removeOnFail: 100,
+      },
+    )
+  } catch {
+    await Run.updateOne(
+      { _id: runId, state: 'queued', attempts: attempt },
+      { state: 'failed' },
+    )
+    throw new Error('Queue unavailable')
+  }
+}
+
 export function startWorkflowWorker() {
   if (workflowWorker) return
-
   workflowWorker = new Worker(
     'workflow-execution',
-    async (job: Job<{ workflowId: string }>) => {
-      const { workflowId } = job.data
-      console.log(`[Queue Worker] Executing scheduled workflow: ${workflowId}`)
-
-      try {
-        const workflow = await Workflow.findById(workflowId)
-        if (!workflow) {
-          console.warn(`[Queue Worker] Workflow ${workflowId} not found, ignoring.`)
-          return
-        }
-
-        if (workflow.status !== 'active') {
-          console.warn(`[Queue Worker] Workflow ${workflowId} is not active, ignoring.`)
-          return
-        }
-
-        if (job.name !== 'manual' && workflow.trigger?.type !== 'schedule') return
-        console.log(`[Queue Worker] Running nodes for workflow "${workflow.name}"`)
-        
-        if (workflow.edges.length || !workflow.nodes.some((step) => step.type === 'ai')) {
-          throw new Error('Expected a linear workflow with an AI step')
-        }
-        let context = "Workflow execution triggered."
-        
-        // Simple sequential nodes execution
-        for (const node of workflow.nodes) {
-          console.log(`[Queue Worker] Executing node: ${node.label} (${node.type})`)
-          
-          if (node.type === 'ai') {
-            const prompt = node.config?.prompt || "Execute automated task step"
-            const userId = workflow.userId.toString()
-            const provider = await resolveProvider(userId, node.config?.provider, node.config?.model)
-            const response = await ai.post('/agents/run', {
-              ...provider, user_id: userId, message: prompt + '\nContext: ' + context,
-              temperature: node.config?.temperature ?? 0.7,
-              system_prompt: node.config?.systemPrompt || 'Complete this workflow step.',
-            })
-            context = response.data.response
-          } else if (node.type === 'api') {
-            throw new Error('HTTP integration requires an approved destination')
-          } else if (node.type === 'delay') {
-            const duration = node.config?.duration || 1000
-            await new Promise(resolve => setTimeout(resolve, duration))
-          } else if (node.type !== 'trigger') {
-            throw new Error('Unsupported workflow step')
-          }
-        }
-
-        // Update last run metrics in MongoDB
-        await Workflow.findByIdAndUpdate(workflowId, {
-          lastRunAt: new Date(),
-          lastOutput: context.slice(0, 64000),
-          lastRunStatus: 'succeeded',
-          $inc: { runCount: 1 }
-        })
-
-        console.log(`[Queue Worker] Workflow "${workflow.name}" (${workflowId}) run completed successfully.`)
-
-        // Notify client over socket
-        try {
-          const { emitNotification } = require('../socket/socket')
-          emitNotification(workflow.userId.toString(), {
-            title: 'Workflow Run Complete',
-            message: `Your scheduled workflow "${workflow.name}" completed running successfully.`,
-            type: 'success',
-          })
-        } catch (socketErr) {
-          console.warn('[Queue Worker] Failed to send socket notification for workflow run:', socketErr)
-        }
-
-      } catch (error: any) {
-        await Workflow.updateOne({ _id: workflowId }, {
-          lastRunAt: new Date(), lastRunStatus: 'failed', lastOutput: '',
-        })
-        console.error(`[Queue Worker] Scheduled workflow ${workflowId} execution failed:`, error.message || error)
-        throw new Error('Worker failed')
-      }
+    async (job) => {
+      if (job.data.runId) return executeRun(job.data.runId)
+      const workflow = await Workflow.findOne({
+        _id: job.data.workflowId,
+        status: 'active',
+      })
+      if (!workflow || workflow.trigger?.type !== 'schedule') return
+      const run = await createRun(workflow, 'schedule-' + job.id)
+      await executeRun(run.id)
     },
-    {
-      connection: connectionOptions,
-      concurrency: 5,
-    }
+    { connection: connectionOptions, concurrency: 5 },
   )
+  // A crashed process cannot release its MongoDB lease. Mark the step for
+  // explicit retry so an interrupted delivery is never repeated automatically.
+  async function recover() {
+    try {
+      const stale = new Date(Date.now() - 5 * 60_000)
+      await Run.updateMany(
+        { state: 'running', updatedAt: { $lt: stale } },
+        { state: 'failed' },
+      )
+      const queued = await Run.find({
+        state: 'queued',
+        updatedAt: { $lt: stale },
+      }).limit(50)
+      for (const run of queued) await enqueueRun(run.id, run.attempts)
+    } catch {
+      console.warn('Workflow recovery delayed')
+    }
+  }
+  recovery = setInterval(recover, 60000)
+  void recover()
+  workflowWorker.on('failed', (job) =>
+    console.warn('Workflow job failed', job?.id),
+  )
+}
 
-  workflowWorker.on('completed', (job) => {
-    console.log(`[Queue Worker] Workflow job ${job.id} completed successfully`)
-  })
-
-  workflowWorker.on('failed', (job, err) => {
-    console.error(`[Queue Worker] Workflow job ${job?.id} failed with error:`, err.message)
-  })
-
-  console.log('[Queue Worker] Scheduled workflows background worker started')
+export async function closeQueues() {
+  clearInterval(recovery)
+  await Promise.all([workflowWorker?.close(), ingestionWorker?.close()])
+  await Promise.all([
+    workflowExecutionQueue.close(),
+    documentIngestionQueue.close(),
+  ])
 }

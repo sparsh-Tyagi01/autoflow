@@ -24,7 +24,7 @@ export default function ProviderSettings() {
     setMessage('')
     try {
       const response = await api.put('/providers', { provider, apiKey, model: model || undefined })
-      if (model || provider === 'tavily') {
+      if (model || ['tavily', 'resend'].includes(provider)) {
         setSaved(current => [response.data, ...current.filter(item => item.provider !== provider)])
         setKey('')
         setModels([])
@@ -69,7 +69,7 @@ export default function ProviderSettings() {
         setModels([])
         setModel('')
       }}>
-        {['gemini', 'openai', 'anthropic', 'groq', 'openrouter', 'tavily'].map(name => <option key={name}>{name}</option>)}
+        {['gemini', 'openai', 'anthropic', 'groq', 'openrouter', 'tavily', 'resend'].map(name => <option key={name}>{name}</option>)}
       </select>
       <input type="password" autoComplete="off" placeholder="API key" aria-label="API key" value={apiKey}
         onChange={e => {
@@ -81,7 +81,7 @@ export default function ProviderSettings() {
         {models.map(name => <option key={name}>{name}</option>)}
       </select>}
       <button className="rounded-lg bg-primary p-3 text-primary-foreground disabled:opacity-50"
-        disabled={!apiKey} onClick={connect}>{busy ? 'Connecting…' : model || provider === 'tavily' ? 'Save connection' : 'Test connection'}</button>
+        disabled={!apiKey} onClick={connect}>{busy ? 'Connecting…' : model || ['tavily', 'resend'].includes(provider) ? 'Save connection' : 'Test connection'}</button>
     </fieldset>
     <p role="status">{message}</p>
   </div>

@@ -14,7 +14,7 @@ router.get('/', async (req: AuthRequest, res) => {
   res.json(await Credential.find({ userId: req.userId }).select('provider model -_id').sort({ updatedAt: -1 }))
 })
 
-const services = z.enum([...providerSchema.options, 'tavily'])
+const services = z.enum([...providerSchema.options, 'tavily', 'resend'])
 const input = z.strictObject({
   provider: services,
   apiKey: z.string().regex(/^[!-~]{8,1024}$/),
@@ -24,11 +24,11 @@ const input = z.strictObject({
 router.put('/', async (req: AuthRequest, res) => {
   const { provider, apiKey, model } = input.parse(req.body)
   const userId = req.userId!
-  if (provider === 'tavily') {
+  if (provider === 'tavily' || provider === 'resend') {
     await Credential.updateOne({ userId, provider }, {
-      $set: { model: 'Web search', encrypted: seal(userId, provider, apiKey) },
+      $set: { model: provider === 'resend' ? 'Email' : 'Web search', encrypted: seal(userId, provider, apiKey) },
     }, { upsert: true })
-    return res.json({ provider, model: 'Web search' })
+    return res.json({ provider, model: provider === 'resend' ? 'Email' : 'Web search' })
   }
   let models: string[]
   try {

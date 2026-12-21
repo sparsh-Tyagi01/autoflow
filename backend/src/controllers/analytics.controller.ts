@@ -9,40 +9,28 @@ import { Conversation } from '../models/conversation.model'
 
 import { Agent } from '../models/agent.model'
 
-export async function getDashboardStats(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getDashboardStats(req: AuthRequest, res: Response) {
   try {
     const userId = new Types.ObjectId(req.userId)
 
-    const [
-      totalConversations,
-      totalAgents,
-      analyticsRecords,
-    ] = await Promise.all([
-      Conversation.countDocuments({ userId }),
-      Agent.countDocuments({ userId }),
-      Analytics.find({ userId })
-        .sort({ createdAt: -1 })
-        .limit(1000),
-    ])
-
-    const totalTokens = analyticsRecords.reduce(
-      (sum, r) => sum + (r.tokensUsed?.total || 0),
-      0
-    )
-
-    const totalCost = analyticsRecords.reduce(
-      (sum, r) => sum + (r.cost || 0),
-      0
-    )
-
-    const avgLatency =
-      analyticsRecords.length > 0
-        ? analyticsRecords.reduce((sum, r) => sum + (r.latencyMs || 0), 0) /
-          analyticsRecords.length
-        : 0
+    const [totalConversations, totalAgents, analyticsRecords, totals] =
+      await Promise.all([
+        Conversation.countDocuments({ userId }),
+        Agent.countDocuments({ userId }),
+        Analytics.find({ userId }).sort({ createdAt: -1 }).limit(20),
+        Analytics.aggregate([
+          { $match: { userId } },
+          {
+            $group: {
+              _id: null,
+              totalTokens: { $sum: '$tokensUsed.total' },
+              totalCost: { $sum: '$cost' },
+              avgLatency: { $avg: '$latencyMs' },
+            },
+          },
+        ]),
+      ])
+    const { totalTokens = 0, totalCost = 0, avgLatency = 0 } = totals[0] ?? {}
 
     // Token usage over last 7 days
     const sevenDaysAgo = new Date()
@@ -95,7 +83,7 @@ export async function getDashboardStats(
       avgLatency: Math.round(avgLatency),
       dailyUsage,
       toolUsage,
-      recentActivity: analyticsRecords.slice(0, 20),
+      recentActivity: analyticsRecords,
     })
   } catch (error) {
     console.error(error)
@@ -106,10 +94,7 @@ export async function getDashboardStats(
   }
 }
 
-export async function getAnalyticsHistory(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getAnalyticsHistory(req: AuthRequest, res: Response) {
   try {
     const { type, limit = '50', offset = '0' } = req.query
 

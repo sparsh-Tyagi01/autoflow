@@ -16,7 +16,7 @@ const createAgentSchema = z.object({
   model: modelSchema,
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().min(1).max(32768).optional(),
-  tools: z.array(z.enum(['calculator', 'github', 'rag_search', 'web_search'])).optional(),
+  tools: z.array(z.enum(['calculator', 'github', 'rag_search', 'web_search', 'specialists'])).optional(),
   memoryEnabled: z.boolean().optional(),
   ragEnabled: z.boolean().optional(),
   color: z.string().optional(),

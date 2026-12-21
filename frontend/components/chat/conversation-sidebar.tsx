@@ -60,7 +60,7 @@ export default function ConversationSidebar() {
     }
 
   return (
-    <div className="w-80 border-r p-4 h-full flex flex-col min-h-0 bg-card/20">
+    <div className="w-full border-r p-2 max-h-40 lg:max-h-none lg:w-72 lg:p-4 lg:h-full flex flex-col min-h-0 bg-card/20">
       <button disabled={loading}
         onClick={
           createConversation

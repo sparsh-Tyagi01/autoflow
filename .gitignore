@@ -30,6 +30,7 @@ uploads/
 # ChromaDB
 chroma_db/
 qdrant_data/
+agent-checkpoints.sqlite*
 
 # Logs
 *.log

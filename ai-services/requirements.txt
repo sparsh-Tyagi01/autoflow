@@ -31,3 +31,4 @@ langchain-anthropic>=1.4,<2
 qdrant-client>=1.14,<2
 docx2txt
 httpx
+langgraph-checkpoint-sqlite>=3,<4

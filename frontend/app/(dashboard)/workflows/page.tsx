@@ -1,312 +1,533 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useCallback, useEffect, useState } from 'react'
 import {
-  Workflow,
-  Plus,
-  Play,
-  Pause,
-  Trash2,
-
-  Zap,
-
-  GitBranch,
-  X,
-} from 'lucide-react'
+  ReactFlow,
+  Background,
+  Controls,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Node,
+  type Edge,
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { ArrowLeft, Plus, Workflow as WorkflowIcon } from 'lucide-react'
 import { api } from '@/lib/axios'
+import RunHistory from './run-history'
 
-interface WorkflowItem {
+const defaults = {
+  trigger: {},
+  ai: { prompt: '' },
+  condition: { contains: '' },
+  transform: { template: '{{input}}' },
+  knowledge: { query: '' },
+  github: { repo: '' },
+  api: { destination: '' },
+  email: { from: '', to: '', subject: '' },
+  approval: {},
+  delay: { duration: 1000 },
+}
+type Kind = keyof typeof defaults
+const names: Record<Kind, string> = {
+  trigger: 'Start',
+  ai: 'AI task',
+  condition: 'Condition',
+  transform: 'Format text',
+  knowledge: 'Knowledge search',
+  github: 'GitHub repository',
+  api: 'HTTP delivery',
+  email: 'Send email',
+  approval: 'Approval',
+  delay: 'Delay',
+}
+const fields: Record<string, string> = {
+  prompt: 'Prompt',
+  contains: 'Input contains',
+  query: 'Search query',
+  repo: 'Owner/repository',
+  destination: 'Approved endpoint name',
+  from: 'Verified sender',
+  to: 'Recipient',
+  subject: 'Subject',
+  duration: 'Milliseconds',
+  template: 'Template · {{input}} inserts the previous result',
+}
+type Config = Record<string, string | number>
+type Step = {
+  id: string
+  type: Kind
+  label: string
+  config: Config
+  position: { x: number; y: number }
+}
+type Flow = {
   _id: string
   name: string
   description: string
-  status: 'draft' | 'active' | 'paused' | 'archived'
-  nodes: unknown[]
-  edges: unknown[]
-  trigger: { type: string; config: unknown }
-  runCount: number
-  lastOutput?: string
-  lastRunStatus?: 'succeeded' | 'failed'
-  lastRunAt: string | null
-  createdAt: string
+  status: string
+  nodes: Step[]
+  edges: Edge[]
+  trigger: { type: string; config?: { cron?: string } }
+  __v: number
+}
+type CanvasNode = Node<{ label: string; kind: Kind; config: Config }>
+
+function block(step: Step): CanvasNode {
+  return {
+    id: step.id,
+    position: step.position,
+    type: step.type === 'trigger' ? 'input' : 'default',
+    deletable: step.type !== 'trigger',
+    data: { label: step.label, kind: step.type, config: step.config || {} },
+    style: {
+      borderRadius: 12,
+      padding: 14,
+      background: 'var(--card)',
+      color: 'var(--foreground)',
+      border: '1px solid var(--border)',
+      width: 184,
+    },
+  }
+}
+
+const initial: Step[] = [
+  {
+    id: 'start',
+    type: 'trigger',
+    label: 'Start',
+    config: {},
+    position: { x: 100, y: 30 },
+  },
+  {
+    id: 'task',
+    type: 'ai',
+    label: 'AI task',
+    config: { prompt: '' },
+    position: { x: 100, y: 170 },
+  },
+]
+function Editor({ flow, close }: { flow: Flow | null; close: () => void }) {
+  const steps = flow?.nodes ?? initial
+  const [nodes, setNodes, onNodesChange] = useNodesState(
+    steps.map((step, i) =>
+      block({
+        ...step,
+        position: flow?.edges.length
+          ? step.position
+          : { x: 100, y: 30 + i * 140 },
+      }),
+    ),
+  )
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
+    flow?.edges.length
+      ? flow.edges
+      : steps.slice(1).map((step, i) => ({
+          id: crypto.randomUUID(),
+          source: steps[i].id,
+          target: step.id,
+        })),
+  )
+  const [name, setName] = useState(flow?.name ?? '')
+  const [cron, setCron] = useState(
+    flow?.trigger.type === 'webhook'
+      ? 'webhook'
+      : flow?.trigger.type === 'schedule'
+        ? (flow.trigger.config?.cron ?? '0 * * * *')
+        : '',
+  )
+  const [selected, select] = useState(steps[1]?.id ?? 'start')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const node = nodes.find((item) => item.id === selected)
+  const outgoing = edges.filter((edge) => edge.source === selected)
+  function change(data: Partial<CanvasNode['data']>) {
+    setNodes((current) =>
+      current.map((item) =>
+        item.id === selected
+          ? { ...item, data: { ...item.data, ...data } }
+          : item,
+      ),
+    )
+  }
+  function append(kind: Kind) {
+    const id = crypto.randomUUID()
+    const x = node?.position.x ?? 80
+    const y = node?.position.y ?? 30
+    setNodes((current) => [
+      ...current,
+      block({
+        id,
+        type: kind,
+        label: names[kind],
+        config: defaults[kind],
+        position: { x: x + outgoing.length * 220, y: y + 140 },
+      }),
+    ])
+    if (
+      node &&
+      (outgoing.length === 0 ||
+        (node.data.kind === 'condition' && outgoing.length === 1))
+    ) {
+      const label =
+        node.data.kind === 'condition'
+          ? outgoing.some((edge) => edge.label === 'yes')
+            ? 'no'
+            : 'yes'
+          : ''
+      setEdges((current) =>
+        addEdge(
+          { id: crypto.randomUUID(), source: selected, target: id, label },
+          current,
+        ),
+      )
+    }
+    select(id)
+  }
+  async function save() {
+    if (!edges.length) return setError('Connect the start node to a task.')
+    setBusy(true)
+    const body = {
+      name,
+      trigger:
+        cron === 'webhook'
+          ? { type: 'webhook' }
+          : cron
+            ? { type: 'schedule', config: { cron } }
+            : { type: 'manual' },
+      nodes: nodes.map(({ id, position, data }) => ({
+        id,
+        position,
+        type: data.kind,
+        label: data.label,
+        config: data.config,
+      })),
+      edges: edges.map(({ id, source, target, label }) => ({
+        id,
+        source,
+        target,
+        label: label || '',
+      })),
+    }
+    try {
+      if (flow)
+        await api.put('/workflows/' + flow._id, body, {
+          headers: { 'If-Match': String(flow.__v) },
+        })
+      else await api.post('/workflows', body)
+      close()
+    } catch {
+      setError(
+        'Save failed. Check fields, connected steps and both condition branches. Reopen if another edit was saved.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-wrap items-center gap-3 border-b p-4">
+        <button aria-label="Close editor" onClick={close}>
+          <ArrowLeft />
+        </button>
+        <input
+          className="min-w-0 flex-1 text-lg font-semibold"
+          aria-label="Workflow name"
+          placeholder="Workflow name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <select
+          aria-label="Trigger"
+          value={cron}
+          onChange={(e) => setCron(e.target.value)}
+          className="bg-background"
+        >
+          <option value="">Manual</option>
+          <option value="webhook">Webhook</option>
+          <option value="0 * * * *">Hourly</option>
+          <option value="0 9 * * *">Daily · 09:00 UTC</option>
+          <option value="0 9 * * 1">Monday · 09:00 UTC</option>
+        </select>
+        <button
+          disabled={busy || !name.trim()}
+          onClick={save}
+          className="rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-40"
+        >
+          Save workflow
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="p-3 text-red-500">
+          {error}
+        </p>
+      )}
+      <div className="grid min-h-0 flex-1 grid-rows-[1fr_40%] lg:grid-cols-[1fr_18rem] lg:grid-rows-1">
+        <ReactFlow
+          fitView
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeClick={(_, item) => select(item.id)}
+          onConnect={(connection) => {
+            const branch =
+              nodes.find((item) => item.id === connection.source)?.data.kind ===
+              'condition'
+            setEdges((current) =>
+              addEdge(
+                {
+                  ...connection,
+                  label: branch
+                    ? current.some(
+                        (e) =>
+                          e.source === connection.source && e.label === 'yes',
+                      )
+                      ? 'no'
+                      : 'yes'
+                    : '',
+                },
+                current,
+              ),
+            )
+          }}
+        >
+          <Background />
+          <Controls />
+        </ReactFlow>
+        <aside className="space-y-4 overflow-auto border-l bg-card p-4 text-sm [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:p-2">
+          <h2 className="font-semibold">Add step</h2>
+          <p className="text-xs text-muted-foreground">
+            Connect an approval immediately before HTTP or email delivery.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(names) as Kind[])
+              .filter((k) => k !== 'trigger')
+              .map((k) => (
+                <button
+                  className="rounded-lg border px-2 py-1 hover:bg-muted"
+                  key={k}
+                  onClick={() => append(k)}
+                >
+                  + {names[k]}
+                </button>
+              ))}
+          </div>
+          {node && (
+            <div className="space-y-3 border-t pt-4">
+              <h3 className="font-semibold">{names[node.data.kind]}</h3>
+              <label>
+                Step name
+                <input
+                  value={node.data.label}
+                  onChange={(e) => change({ label: e.target.value })}
+                />
+              </label>
+              {Object.keys(defaults[node.data.kind] ?? {}).map((key) => (
+                <label className="block" key={key}>
+                  {fields[key]}
+                  <textarea
+                    className="mt-1 min-h-24 w-full rounded-lg border p-2"
+                    value={node.data.config[key] ?? ''}
+                    onChange={(e) =>
+                      change({
+                        config: {
+                          ...node.data.config,
+                          [key]:
+                            key === 'duration'
+                              ? Number(e.target.value)
+                              : e.target.value,
+                        },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              {outgoing.map((edge) => (
+                <div className="flex justify-between gap-2" key={edge.id}>
+                  <span>
+                    {edge.label} →{' '}
+                    {nodes.find((n) => n.id === edge.target)?.data.label}
+                  </span>
+                  <button
+                    onClick={() =>
+                      setEdges((current) =>
+                        current.filter((item) => item.id !== edge.id),
+                      )
+                    }
+                  >
+                    Unlink
+                  </button>
+                </div>
+              ))}
+              {node.data.kind !== 'trigger' && (
+                <button
+                  className="text-red-500"
+                  onClick={() => {
+                    setEdges((current) =>
+                      current.filter(
+                        (edge) =>
+                          edge.target !== selected && edge.source !== selected,
+                      ),
+                    )
+                    setNodes((current) =>
+                      current.filter((item) => item.id !== selected),
+                    )
+                  }}
+                >
+                  Remove step
+                </button>
+              )}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  )
 }
 
 export default function WorkflowsPage() {
-  const [workflows, setWorkflows] = useState<WorkflowItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [showCreate, setShowCreate] = useState(false)
-  const [form, setForm] = useState({
-    name: '',
-    description: '',
-    trigger: 'manual', prompt: '', cron: '0 * * * *',
-  })
-
-  useEffect(() => {
-    const fetchWorkflows = async () => {
+  const [flows, setFlows] = useState<Flow[]>([])
+  const [editing, setEditing] = useState<Flow | null | undefined>()
+  const [history, setHistory] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const refresh = useCallback(async () => {
     try {
-      const response = await api.get('/workflows')
-      setWorkflows(response.data)
-    } catch (error) {
-      console.error(error)
-    } finally {
-      setLoading(false)
+      setFlows((await api.get('/workflows')).data)
+    } catch {
+      setMessage('Unable to load workflows')
     }
-  }
-
-    fetchWorkflows()
   }, [])
-
-  const [notice, setNotice] = useState('')
-  const handleCreate = async () => {
-    if (!form.name.trim()) return
-    try {
-      const response = await api.post('/workflows', {
-        name: form.name,
-        description: form.description,
-        trigger: { type: form.trigger, config: { cron: form.cron } },
-        nodes: [
-          {
-            id: 'trigger-1',
-            type: 'trigger',
-            label: 'Start',
-            config: {},
-            position: { x: 250, y: 50 },
-          },
-          { id: 'ai-1', type: 'ai', label: 'AI task', config: { prompt: form.prompt } },
-        ],
-        edges: [],
+  useEffect(() => {
+    const controller = new AbortController()
+    api
+      .get('/workflows', { signal: controller.signal })
+      .then((response) => setFlows(response.data))
+      .catch(() => {
+        if (!controller.signal.aborted) setMessage('Unable to load workflows')
       })
-      setWorkflows([response.data, ...workflows])
-      setForm({ name: '', description: '', trigger: 'manual', prompt: '', cron: '0 * * * *' })
-      setShowCreate(false)
-    } catch (error) {
-      console.error(error)
-    }
-  }
-
-  const handleDelete = async (id: string) => {
+    return () => controller.abort()
+  }, [])
+  async function act(flow: Flow, action: string) {
+    const path = '/workflows/' + flow._id
+    if (
+      action === 'delete' &&
+      !confirm('Delete this workflow and its run history?')
+    )
+      return
+    setBusy(true)
+    setMessage('')
     try {
-      await api.delete(`/workflows/${id}`)
-      setWorkflows(workflows.filter((w) => w._id !== id))
-    } catch (error) {
-      console.error(error)
+      if (action === 'rotate') {
+        if (
+          !confirm(
+            'Replace the webhook token? The previous token will stop working.',
+          )
+        )
+          return
+        const response = await api.post(path + '/webhook/rotate')
+        window.prompt(
+          'Copy the bearer token for ' + api.getUri({ url: path + '/webhook' }),
+          response.data.token,
+        )
+        return
+      }
+      if (action === 'run') {
+        await api.post(
+          path + '/trigger',
+          {},
+          { headers: { 'Idempotency-Key': crypto.randomUUID() } },
+        )
+        setHistory(flow._id)
+      } else if (action === 'delete') await api.delete(path)
+      else await api.put(path, { status: action })
+      await refresh()
+    } catch {
+      setMessage('Action failed. Check the workflow configuration and retry.')
+    } finally {
+      setBusy(false)
     }
   }
-
-  const handleToggleStatus = async (workflow: WorkflowItem) => {
-    const newStatus = workflow.status === 'active' ? 'paused' : 'active'
-    try {
-      const response = await api.put(`/workflows/${workflow._id}`, {
-        status: newStatus,
-      })
-      setWorkflows(workflows.map((w) => (w._id === workflow._id ? response.data : w)))
-    } catch (error) {
-      console.error(error)
-    }
-  }
-
-  const statusConfig = {
-    draft: { color: 'text-muted-foreground', bg: 'bg-muted', label: 'Draft' },
-    active: { color: 'text-emerald-500', bg: 'bg-emerald-500/10', label: 'Active' },
-    paused: { color: 'text-amber-500', bg: 'bg-amber-500/10', label: 'Paused' },
-    archived: { color: 'text-muted-foreground', bg: 'bg-muted', label: 'Archived' },
-  }
-
+  if (editing !== undefined)
+    return (
+      <Editor
+        flow={editing}
+        close={() => {
+          setEditing(undefined)
+          void refresh()
+        }}
+      />
+    )
   return (
-    <div className="h-full p-6 overflow-auto">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">Workflows</h1>
-            <p className="text-muted-foreground mt-1">
-              Automate complex processes with AI-powered workflows
-            </p>
-          </div>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity"
-          >
-            <Plus className="h-4 w-4" />
-            New Workflow
-          </button>
-        </div>
-
-        <p role="status">{notice}</p>
-        {loading ? (
-          <div className="flex items-center justify-center h-64">
-            <div className="h-8 w-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-          </div>
-        ) : workflows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-64 text-center">
-            <Workflow className="h-16 w-16 text-muted-foreground/30 mb-4" />
-            <h3 className="text-lg font-medium mb-1">No workflows yet</h3>
-            <p className="text-muted-foreground text-sm">
-              Create your first automated workflow
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <AnimatePresence>
-              {workflows.map((workflow, i) => {
-                const status = statusConfig[workflow.status]
-
-                return (
-                  <motion.div
-                    key={workflow._id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.95 }}
-                    transition={{ delay: i * 0.05 }}
-                    className="group rounded-2xl border border-border/50 bg-card/50 backdrop-blur-sm p-6 hover:border-violet-500/30 hover:shadow-lg hover:shadow-violet-500/5 transition-all duration-300"
-                  >
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-orange-500/10 to-amber-500/10 flex items-center justify-center">
-                        <GitBranch className="h-6 w-6 text-orange-500" />
-                      </div>
-                      <div className="flex gap-1">
-                        {workflow.status === 'active' && <button onClick={async () => {
-                          try {
-                            await api.post('/workflows/' + workflow._id + '/trigger')
-                            setNotice('Workflow queued')
-                          } catch {
-                            setNotice('Unable to queue workflow')
-                          }
-                        }}>Run now</button>}
-                        <button
-                          onClick={() => handleToggleStatus(workflow)}
-                          className="p-2 rounded-lg hover:bg-muted transition-colors"
-                        >
-                          {workflow.status === 'active' ? (
-                            <Pause className="h-4 w-4 text-muted-foreground" />
-                          ) : (
-                            <Play className="h-4 w-4 text-emerald-500" />
-                          )}
-                        </button>
-                        <button
-                          onClick={() => handleDelete(workflow._id)}
-                          className="p-2 rounded-lg hover:bg-destructive/10 transition-colors"
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <h3 className="text-lg font-semibold mb-1">{workflow.name}</h3>
-                    <p className="text-sm text-muted-foreground mb-4 line-clamp-2">
-                      {workflow.description || 'No description'}
-                    </p>
-
-                    <div className="flex flex-wrap gap-2 mb-4">
-                      <span className={`text-xs px-2.5 py-1 rounded-full ${status.bg} ${status.color}`}>
-                        {status.label}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
-                        <Zap className="h-3 w-3" />
-                        {workflow.trigger?.type || 'manual'}
-                      </span>
-                    </div>
-
-                    {workflow.lastRunStatus && <details className="mb-4">
-                      <summary>Latest run · {workflow.lastRunStatus}</summary>
-                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{workflow.lastOutput}</pre>
-                    </details>}
-                    <div className="flex items-center justify-between text-xs text-muted-foreground">
-                      <span>{workflow.nodes?.length || 0} nodes</span>
-                      <span>
-                        {workflow.runCount > 0
-                          ? `${workflow.runCount} runs`
-                          : 'Never run'}
-                      </span>
-                    </div>
-                  </motion.div>
-                )
-              })}
-            </AnimatePresence>
-          </div>
-        )}
-
-        {/* Create Modal */}
-        <AnimatePresence>
-          {showCreate && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-              onClick={() => setShowCreate(false)}
+    <div className="mx-auto max-w-5xl space-y-6 p-5 md:p-10">
+      <header className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Workflows</h1>
+        <button
+          onClick={() => setEditing(null)}
+          className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-primary-foreground"
+        >
+          <Plus size={16} />
+          New workflow
+        </button>
+      </header>
+      {message && <p role="alert">{message}</p>}
+      {!flows.length && (
+        <p className="text-muted-foreground">
+          Create a workflow to automate your first task.
+        </p>
+      )}
+      {flows.map((flow) => (
+        <article key={flow._id} className="rounded-xl border bg-card p-5">
+          <div className="flex flex-wrap items-center gap-4">
+            <WorkflowIcon className="text-violet-500" />
+            <div className="min-w-40 flex-1">
+              <h2 className="font-semibold">{flow.name}</h2>
+              <p className="text-sm text-muted-foreground">
+                {flow.status} · {flow.trigger.type} · {flow.nodes.length} steps
+                · v{flow.__v + 1}
+              </p>
+            </div>
+            <fieldset
+              disabled={busy}
+              className="flex flex-wrap gap-3 text-sm [&_button:hover]:underline"
             >
-              <motion.div
-                initial={{ scale: 0.95, y: 20 }}
-                animate={{ scale: 1, y: 0 }}
-                exit={{ scale: 0.95, y: 20 }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md rounded-2xl border border-border/50 bg-card p-8"
+              <button onClick={() => setEditing(flow)}>Edit</button>
+              {flow.trigger.type === 'webhook' && (
+                <button onClick={() => act(flow, 'rotate')}>
+                  Rotate token
+                </button>
+              )}
+              <button
+                onClick={() =>
+                  act(flow, flow.status === 'active' ? 'paused' : 'active')
+                }
               >
-                <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-2xl font-bold">New Workflow</h2>
-                  <button
-                    onClick={() => setShowCreate(false)}
-                    className="p-2 rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-
-                <div className="space-y-4">
-                  <div>
-                    <label className="text-sm font-medium mb-1.5 block">Name</label>
-                    <input
-                      type="text"
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
-                      placeholder="e.g., Customer Onboarding"
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-sm font-medium mb-1.5 block">Description</label>
-                    <textarea
-                      value={form.description}
-                      onChange={(e) => setForm({ ...form, description: e.target.value })}
-                      rows={3}
-                      placeholder="What does this workflow do?"
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-violet-500/50"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-sm font-medium mb-1.5 block">Trigger</label>
-                    <select
-                      value={form.trigger}
-                      onChange={(e) => setForm({ ...form, trigger: e.target.value })}
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50"
-                    >
-                      <option value="manual">Manual</option>
-                      <option value="schedule">Schedule</option>
-                    </select>
-                  </div>
-                  {form.trigger === 'schedule' && <select aria-label="Schedule" className="w-full bg-background"
-                    value={form.cron} onChange={e => setForm({ ...form, cron: e.target.value })}>
-                    <option value="0 * * * *">Hourly</option>
-                    <option value="0 9 * * *">Daily at 09:00 UTC</option>
-                    <option value="0 9 * * 1">Monday at 09:00 UTC</option>
-                  </select>}
-                  <textarea aria-label="AI task" className="w-full rounded-xl border p-3" placeholder="Describe the AI task"
-                    value={form.prompt} onChange={e => setForm({ ...form, prompt: e.target.value })} />
-                  <button disabled={!form.prompt.trim() || !form.name.trim()}
-                    onClick={handleCreate}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium hover:opacity-90 transition-opacity"
-                  >
-                    Create Workflow
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+                {flow.status === 'active' ? 'Pause' : 'Activate'}
+              </button>
+              {flow.status === 'active' && (
+                <button onClick={() => act(flow, 'run')}>Run now</button>
+              )}
+              <button
+                onClick={() =>
+                  setHistory((current) =>
+                    current === flow._id ? '' : flow._id,
+                  )
+                }
+              >
+                History
+              </button>
+              <button
+                className="text-red-500"
+                onClick={() => act(flow, 'delete')}
+              >
+                Delete
+              </button>
+            </fieldset>
+          </div>
+          {history === flow._id && <RunHistory id={history} />}
+        </article>
+      ))}
     </div>
   )
 }

@@ -76,16 +76,16 @@ export default function SettingsPage() {
           </p>
         </div>
 
-        <div className="flex gap-8">
+        <div className="flex flex-col gap-4 lg:flex-row lg:gap-8">
           {/* Tab Navigation */}
-          <div className="w-48 shrink-0 space-y-1">
+          <div className="flex flex-wrap shrink-0 lg:block lg:w-48 lg:space-y-1">
             {tabs.map((tab) => {
               const Icon = tab.icon
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`w-full flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-all ${
+                  className={`lg:w-full flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-all ${
                     activeTab === tab.id
                       ? 'bg-gradient-to-r from-violet-500/10 to-cyan-500/10 text-foreground border border-violet-500/20'
                       : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'

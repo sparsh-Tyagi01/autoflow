@@ -42,10 +42,18 @@ Open http://localhost:3000 and register. In Settings → Model providers, test a
 
 ## Existing data
 
-Use Knowledge → Re-index for previously uploaded documents. This rebuilds the local index from the file kept by the gateway. Missing files require a new upload. Legacy Pinecone vectors and previous service-side copies are outside the local deletion flow. Agents with older model IDs may need a new model selection. Only the calculator, public GitHub metadata, authorized document retrieval and optional Tavily search are currently enabled.
+Use Knowledge → Re-index for previously uploaded documents. This rebuilds the local index from the file kept by the gateway. Missing files require a new upload. Legacy Pinecone vectors and previous service-side copies are outside the local deletion flow. Agents with older model IDs may need a new model selection. Use the agent editor to enable tools individually. Optional specialist delegation invokes research, knowledge or code specialists using the selected connection and a subset of the parent agent's tools. Enabling delegation can consume additional provider quota. Memory-enabled chat persists LangGraph state in `agent-checkpoints.sqlite` under the AI service working directory. Override its path with `CHECKPOINT_PATH`. Treat the SQLite file and Qdrant directory as private user data.
 
-Workflows support linear AI and delay steps with manual or scheduled execution. The dashboard creates a single AI task. Activate it before using Run now. Refresh to view the latest result. HTTP and graph workflows require further implementation.
+## Workflows
+
+Build a workflow by selecting a step and adding the next task. Drag between ports to reconnect nodes. The first condition output is the yes branch, the second is no. Both must be connected. Format text uses `{{input}}` for the preceding result. Save and activate the workflow before running it. Schedule times use UTC.
+
+History shows the latest 25 runs. Select one to review outputs, approve or cancel a pending action, or retry a failed step against the original graph snapshot. Cancellation stops subsequent steps. An external request already in progress may finish.
+
+- HTTP delivery requires a server-defined exact HTTPS destination. Set `WORKFLOW_ENDPOINTS` to a JSON object mapping names to trusted URLs. The receiver should deduplicate requests using the supplied `Idempotency-Key`.
+- Email delivery uses the owner's Resend connection and a verified sender. Both delivery types require an approval step directly before them.
+- For incoming webhooks, choose the webhook trigger, save, activate and rotate the token. Send a POST to `/api/workflows/<id>/webhook` with an Authorization bearer token, a unique UUID in `Idempotency-Key`, and JSON containing a string field named `input`. Reuse that UUID on retries.
 
 ## Checks
 
-Run `npm test` and `npm run build` in backend, `npm run lint` and `npm run build` in frontend, and `../.venv/bin/python -m unittest test_runtime` in ai-services. The AI tests use synthetic documents, in-memory Qdrant and a mock chat model.
+Run `npm test` and `npm run test:integration` in backend. Integration tests require a local redis-server executable and download a temporary MongoDB binary on first use. Run `npm run lint`, `npm run build` and `../.venv/bin/python workflow_browser.py` in frontend. The browser smoke test uses installed Chrome and a fixture API on desktop and mobile layouts. Run `../.venv/bin/python -m unittest test_runtime` in ai-services. AI tests use synthetic documents, in-memory Qdrant and a mock chat model.

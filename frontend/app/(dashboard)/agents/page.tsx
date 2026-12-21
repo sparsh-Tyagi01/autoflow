@@ -18,6 +18,7 @@ import { api } from '@/lib/axios'
 import type { Connection } from '@/components/provider-settings'
 
 const TOOLS_LIST = [
+  { id: 'specialists', label: 'Specialist delegation', icon: '🤝' },
   { id: 'web_search', label: 'Tavily web search', icon: '🔎' },
   { id: 'github', label: 'GitHub', icon: '🐙' },
   { id: 'calculator', label: 'Calculator', icon: '🧮' },
@@ -35,7 +36,7 @@ export default function AgentsPage() {
     useAgentStore()
   const [connections, setConnections] = useState<Connection[]>([])
   useEffect(() => {
-    api.get('/providers').then(response => setConnections(response.data.filter((item: Connection) => item.provider !== 'tavily'))).catch(() => setConnections([]))
+    api.get('/providers').then(response => setConnections(response.data.filter((item: Connection) => !['tavily', 'resend'].includes(item.provider)))).catch(() => setConnections([]))
   }, [])
   const [showCreate, setShowCreate] = useState(false)
   const [editAgent, setEditAgent] = useState<Agent | null>(null)

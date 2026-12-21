@@ -1,4 +1,5 @@
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -34,9 +35,17 @@ class RuntimeTests(unittest.TestCase):
             body = dict(user_id="a" * 24, message="hello", api_key="fake", provider="gemini", model="test")
             self.assertEqual(client.post("/agents/run", json=body).status_code, 401)
             client.headers["Authorization"] = "Bearer " + "x" * 32
-            response = client.post("/agents/stream", json=body)
+            with tempfile.TemporaryDirectory() as folder, patch.dict(
+                os.environ, {"CHECKPOINT_PATH": os.path.join(folder, "test.sqlite")}
+            ):
+                body["conversation_id"] = "b" * 24
+                response = client.post("/agents/stream", json=body)
+                body["history"] = [{"role": "assistant", "content": "hello world"}]
+                self.assertEqual(client.post("/agents/run", json=body).json()["response"], "hello world")
+                self.assertTrue(os.path.getsize(os.environ["CHECKPOINT_PATH"]) > 0)
+                body.pop("conversation_id")
             self.assertIn('"done": true', response.text)
-            self.assertEqual(client.post("/agents/run", json=body).json(), {"response": "hello world"})
+            self.assertEqual(client.post("/agents/run", json=body).json()["response"], "hello world")
 
     @patch.dict(os.environ, {"QDRANT_PATH": ":memory:"})
     @patch.object(retrieval, "encoder", return_value=Encoder())

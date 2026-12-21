@@ -5,7 +5,7 @@ const nodeSchema = new mongoose.Schema(
     id: { type: String, required: true },
     type: {
       type: String,
-      enum: ['trigger', 'ai', 'condition', 'action', 'delay', 'approval', 'api'],
+      enum: ['trigger', 'ai', 'condition', 'action', 'delay', 'approval', 'api', 'email', 'transform', 'knowledge', 'github'],
       required: true,
     },
     label: { type: String, required: true },
@@ -65,6 +65,7 @@ const workflowSchema = new mongoose.Schema(
       config: { type: mongoose.Schema.Types.Mixed, default: {} },
     },
 
+    webhookHash: { type: String, select: false },
     lastOutput: { type: String, maxlength: 64000 },
     lastRunStatus: { type: String, enum: ['succeeded', 'failed'] },
     lastRunAt: { type: Date },

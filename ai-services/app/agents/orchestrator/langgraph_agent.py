@@ -1,3 +1,8 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from weakref import WeakValueDictionary
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from typing import Literal
 import httpx
 from langchain.agents import create_agent
@@ -28,6 +33,7 @@ class Turn(BaseModel):
 
 class AgentRequest(Connection):
     user_id: str = Field(pattern="^[a-f0-9]{24}$")
+    conversation_id: str | None = Field(default=None, pattern="^[a-f0-9]{24}$")
     agent_id: str | None = None
     message: str = Field(min_length=1, max_length=64000)
     history: list[Turn] = Field(default_factory=list, max_length=20)
@@ -73,7 +79,57 @@ def build_model(request: AgentRequest):
     return ChatOpenAI(base_url=ENDPOINTS[request.provider], stream_usage=True, **params)
 
 
+_locks = WeakValueDictionary()
+
+
+@asynccontextmanager
+async def checkpoint(request):
+    if not request.conversation_id:
+        yield None, {}
+        return
+    thread = f"{request.user_id}/{request.conversation_id}/{request.agent_id or 'default'}"
+    lock = _locks.setdefault(thread, asyncio.Lock())
+    path = os.getenv("CHECKPOINT_PATH", "agent-checkpoints.sqlite")
+    async with lock, AsyncSqliteSaver.from_conn_string(path) as saver:
+        yield saver, {"configurable": {"thread_id": thread}}
+
+
+def delegation_tool(request, authorized_tools):
+    specialists = {
+        "research": ("Verify claims and cite source URLs.", {"web_search", "github"}),
+        "knowledge": ("Answer from the supplied documents and cite the sources.", {"rag_search"}),
+        "code": ("Review code and suggest concrete fixes.", {"calculator", "github"}),
+    }
+    remaining = 3
+
+    @tool
+    async def delegate(role: Literal["research", "knowledge", "code"], task: str) -> str:
+        """Ask a specialist to investigate a bounded subtask using permitted tools."""
+        nonlocal remaining
+        if remaining <= 0:
+            return "Delegation limit reached"
+        remaining -= 1
+        prompt, allowed = specialists[role]
+        selected = [item for item in authorized_tools if item.name in allowed]
+        if not selected and role != "code":
+            return "Required knowledge or search access is disabled"
+        specialist = create_agent(build_model(request), selected, system_prompt=prompt)
+        result = await specialist.ainvoke(
+            {"messages": [{"role": "user", "content": task[:8000]}]},
+            config={"recursion_limit": 6, "tags": ["specialist"]},
+        )
+        return str(result["messages"][-1].text)[:12000]
+
+    return delegate
+
+
 async def events(request: AgentRequest):
+    async with checkpoint(request) as (saver, config):
+        async for event in generate(request, saver, config):
+            yield event
+
+
+async def generate(request, saver, config):
     @tool
     def rag_search(query: str) -> str:
         """Search authorized knowledge documents and cite their sources."""
@@ -84,16 +140,32 @@ async def events(request: AgentRequest):
         tools.append(search_tool(request.search_key.get_secret_value()))
     if request.rag_enabled:
         tools.append(rag_search)
-    agent = create_agent(build_model(request), tools, system_prompt=request.system_prompt)
+    if "specialists" in request.tools:
+        tools.append(delegation_tool(request, tuple(tools)))
+    agent = create_agent(build_model(request), tools, system_prompt=request.system_prompt,
+                         checkpointer=saver)
     messages = [turn.model_dump() for turn in request.history]
+    if saver:
+        state = await agent.aget_state(config)
+        prior = state.values.get("messages", [])
+        # Rebuild from the gateway after an interrupted turn or history change.
+        if prior and messages and not state.next and len(prior) < 40 and (
+            prior[-1].type == "ai" and prior[-1].text == messages[-1]["content"]
+        ):
+            messages = []
+        elif prior:
+            await saver.adelete_thread(config["configurable"]["thread_id"])
     messages.append({"role": "user", "content": request.message})
     usage = {"input": 0, "output": 0, "total": 0}
     async for chunk, metadata in agent.astream(
-        {"messages": messages}, config={"recursion_limit": 12}, stream_mode="messages"
+        {"messages": messages}, config={**config, "recursion_limit": 12}, stream_mode="messages"
     ):
+        if chunk.type == "tool" and chunk.name:
+            yield {"tool": chunk.name, "success": getattr(chunk, "status", None) != "error"}
+            continue
         if metadata.get("langgraph_node") != "model":
             continue
-        if chunk.text:
+        if chunk.text and "specialist" not in metadata.get("tags", []):
             yield {"token": str(chunk.text)}
         if chunk.usage_metadata:
             for name in usage:
