@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createClient, RedisClientType } from 'redis'
 
 let redisClient: RedisClientType | null = null
@@ -73,18 +74,20 @@ export async function invalidateCache(key: string): Promise<void> {
   }
 }
 
-// Blacklist JWT helper
-export async function blacklistToken(
-  token: string,
-  ttlSeconds: number = 7 * 24 * 60 * 60
-): Promise<void> {
-  const key = `blacklist:${token}`
-  await setCache(key, 'true', ttlSeconds)
+
+export function requireRedis() {
+  if (!redisClient?.isReady) throw new Error('Redis unavailable')
+  return redisClient
 }
 
-// Check if token is blacklisted helper
-export async function isTokenBlacklisted(token: string): Promise<boolean> {
-  const key = `blacklist:${token}`
-  const cached = await getCache(key)
-  return cached === 'true'
+export function sessionKey(token: string) {
+  return 'session:' + createHash('sha256').update(token).digest('hex')
+}
+
+export async function blacklistToken(token: string, ttlSeconds: number) {
+  await requireRedis().setEx(sessionKey(token), ttlSeconds, 'revoked')
+}
+
+export async function isTokenBlacklisted(token: string) {
+  return Boolean(await requireRedis().exists([sessionKey(token), 'blacklist:' + token]))
 }

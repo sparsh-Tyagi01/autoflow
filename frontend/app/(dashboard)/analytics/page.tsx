@@ -21,7 +21,7 @@ interface DashboardStats {
   avgLatency: number
   dailyUsage: { _id: string; tokens: number; requests: number; cost: number }[]
   toolUsage: { _id: string; count: number }[]
-  recentActivity: any[]
+  recentActivity: { success: boolean; type: string; toolName?: string; latencyMs: number; createdAt: string; tokensUsed?: { total: number } }[]
 }
 
 function formatNumber(n: number): string {
@@ -35,10 +35,7 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    fetchStats()
-  }, [])
-
-  const fetchStats = async () => {
+    const fetchStats = async () => {
     try {
       const response = await api.get('/analytics/dashboard')
       setStats(response.data)
@@ -48,6 +45,9 @@ export default function AnalyticsPage() {
       setLoading(false)
     }
   }
+
+    fetchStats()
+  }, [])
 
   const statCards = stats
     ? [
@@ -229,7 +229,7 @@ export default function AnalyticsPage() {
           <h3 className="font-semibold mb-4">Recent Activity</h3>
           {stats && stats.recentActivity.length > 0 ? (
             <div className="space-y-2">
-              {stats.recentActivity.slice(0, 10).map((activity: any, i: number) => (
+              {stats.recentActivity.slice(0, 10).map((activity, i) => (
                 <div
                   key={i}
                   className="flex items-center justify-between py-2 border-b border-border/30 last:border-0"

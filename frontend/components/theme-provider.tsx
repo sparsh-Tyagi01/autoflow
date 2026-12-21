@@ -47,25 +47,33 @@ export function ThemeProvider({
 
   const setTheme = useCallback((nextTheme: Theme) => {
     setThemeState(nextTheme)
+    setResolvedTheme(applyTheme(nextTheme))
+    try {
+      window.localStorage.setItem(STORAGE_KEY, nextTheme)
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
   }, [])
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(STORAGE_KEY) as Theme | null
-    const initial = stored || defaultTheme
-
-    setThemeState(initial)
-    setResolvedTheme(applyTheme(initial))
-  }, [defaultTheme])
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, theme)
-    } catch {
-      // Ignore storage errors (e.g. private mode or blocked storage).
+    const restore = () => {
+      let initial = defaultTheme
+      try {
+        const stored = window.localStorage.getItem(STORAGE_KEY)
+        if (stored === 'light' || stored === 'dark' || stored === 'system') initial = stored
+      } catch {
+        // Use the configured default.
+      }
+      setThemeState(initial)
+      setResolvedTheme(applyTheme(initial))
     }
-
-    setResolvedTheme(applyTheme(theme))
-  }, [theme])
+    const frame = requestAnimationFrame(restore)
+    window.addEventListener('storage', restore)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('storage', restore)
+    }
+  }, [defaultTheme])
 
   useEffect(() => {
     if (theme !== 'system') return

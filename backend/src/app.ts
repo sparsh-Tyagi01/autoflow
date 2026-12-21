@@ -12,7 +12,15 @@ import knowledgeRoutes from './routes/knowledge.routes'
 import workflowRoutes from './routes/workflow.routes'
 import analyticsRoutes from './routes/analytics.routes'
 
+import providers from './routes/providers'
+import { ZodError } from 'zod'
+
 const app = express()
+app.use((req, res, next) => {
+  const origin = req.get('origin')
+  if (origin && origin !== process.env.CLIENT_URL) return res.sendStatus(403)
+  next()
+})
 
 app.use(
   cors({
@@ -29,7 +37,7 @@ app.use(cookieParser())
 app.use('/api/auth', rateLimit({ windowMs: 60 * 1000, max: 20 }))
 app.use('/api', rateLimit({ windowMs: 60 * 1000, max: 60 }))
 
-// Routes
+app.use('/api/providers', providers)
 app.use('/api/auth', authRoutes)
 app.use('/api/chat', chatRoutes)
 app.use('/api/conversations', conversationRoutes)
@@ -44,5 +52,13 @@ app.get('/', (req, res) => {
     version: '1.0.0',
   })
 })
+
+const handleError: express.ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) return next(error)
+  const invalid = error instanceof ZodError || error.name === 'CastError' ||
+    error.name === 'MulterError' || error.status === 400
+  res.status(invalid ? 400 : 500).json({ message: invalid ? 'Invalid request' : 'Request failed' })
+}
+app.use(handleError)
 
 export default app

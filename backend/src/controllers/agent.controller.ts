@@ -1,3 +1,4 @@
+import { providerSchema, modelSchema } from '../services/providers'
 import { Response } from 'express'
 
 import { z } from 'zod/v4'
@@ -11,10 +12,11 @@ const createAgentSchema = z.object({
   name: z.string().min(1, 'Name is required'),
   description: z.string().optional(),
   systemPrompt: z.string().optional(),
-  model: z.enum(['gemini-2.5-flash-lite', 'gpt-4.1-mini', 'gpt-4.1', 'gemini-1.5-pro', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-1.5-flash']).optional(),
+  provider: providerSchema,
+  model: modelSchema,
   temperature: z.number().min(0).max(2).optional(),
-  maxTokens: z.number().min(1).max(128000).optional(),
-  tools: z.array(z.string()).optional(),
+  maxTokens: z.number().int().min(1).max(32768).optional(),
+  tools: z.array(z.enum(['calculator', 'github', 'rag_search', 'web_search'])).optional(),
   memoryEnabled: z.boolean().optional(),
   ragEnabled: z.boolean().optional(),
   color: z.string().optional(),
@@ -87,7 +89,7 @@ export async function getAgentById(
   res: Response
 ) {
   try {
-    const cacheKey = `agent:${req.params.id}`
+    const cacheKey = `user:${req.userId}:agent:${req.params.id}`
     const cached = await getCache(cacheKey)
 
     if (cached) {
@@ -148,7 +150,7 @@ export async function updateAgent(
 
     // Invalidate caches
     await invalidateCache(`user:${req.userId}:agents`)
-    await invalidateCache(`agent:${req.params.id}`)
+    await invalidateCache(`user:${req.userId}:agent:${req.params.id}`)
 
     return res.json(agent)
   } catch (error) {
@@ -178,7 +180,7 @@ export async function deleteAgent(
 
     // Invalidate caches
     await invalidateCache(`user:${req.userId}:agents`)
-    await invalidateCache(`agent:${req.params.id}`)
+    await invalidateCache(`user:${req.userId}:agent:${req.params.id}`)
 
     return res.json({
       message: 'Agent deleted',

@@ -1,57 +1,21 @@
-import { Request, Response, NextFunction } from 'express'
+import { RequestHandler } from 'express'
+import { requireRedis } from '../database/redis'
 
-interface RateLimitEntry {
-  count: number
-  resetTime: number
+export async function withinLimit(key: string, max: number, windowMs = 60000) {
+  const count = await requireRedis().eval(`
+    local count = redis.call('INCR', KEYS[1])
+    if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+    return count
+  `, { keys: ['limit:' + key], arguments: [String(windowMs)] })
+  return Number(count) <= max
 }
 
-const store = new Map<string, RateLimitEntry>()
-
-// Clean up expired entries every 5 minutes
-setInterval(() => {
-  const now = Date.now()
-  for (const [key, entry] of store.entries()) {
-    if (now > entry.resetTime) {
-      store.delete(key)
+export function rateLimit({ windowMs, max }: { windowMs: number, max: number }): RequestHandler {
+  return async (req, res, next) => {
+    if (!await withinLimit(req.baseUrl + ':' + req.ip, max, windowMs)) {
+      res.status(429).json({ message: 'Too many requests' })
+      return
     }
-  }
-}, 5 * 60 * 1000)
-
-export function rateLimit(options: {
-  windowMs?: number
-  max?: number
-  message?: string
-} = {}) {
-  const {
-    windowMs = 60 * 1000, // 1 minute
-    max = 60,              // 60 requests per window
-    message = 'Too many requests, please try again later.',
-  } = options
-
-  return (req: Request, res: Response, next: NextFunction) => {
-    const key = req.ip || req.socket.remoteAddress || 'unknown'
-    const now = Date.now()
-
-    let entry = store.get(key)
-
-    if (!entry || now > entry.resetTime) {
-      entry = {
-        count: 0,
-        resetTime: now + windowMs,
-      }
-      store.set(key, entry)
-    }
-
-    entry.count++
-
-    res.setHeader('X-RateLimit-Limit', max.toString())
-    res.setHeader('X-RateLimit-Remaining', Math.max(0, max - entry.count).toString())
-    res.setHeader('X-RateLimit-Reset', entry.resetTime.toString())
-
-    if (entry.count > max) {
-      return res.status(429).json({ message })
-    }
-
     next()
   }
 }

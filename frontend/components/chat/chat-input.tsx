@@ -19,7 +19,7 @@ export default function ChatInput({
   const [message, setMessage] = useState('')
 
   const handleSend = () => {
-    if (!message.trim()) return
+    if (loading || !message.trim()) return
 
     onSend(message)
     setMessage('')

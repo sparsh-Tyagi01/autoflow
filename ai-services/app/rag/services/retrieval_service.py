@@ -1,56 +1,72 @@
-from typing import List, Dict
+import os
+from functools import lru_cache
+from threading import RLock
+from uuid import uuid5, NAMESPACE_URL
 
-from app.rag.vectorstore.pinecone_store import vectorstore
+from qdrant_client import QdrantClient, models
 
-
-def retrieve_context(query: str, k: int = 4) -> str:
-    """Retrieve relevant context with source attribution."""
-
-    if vectorstore is None:
-        print("[Warning] RAG retrieval attempted but Pinecone is not configured.")
-        return ""
-
-    docs = vectorstore.similarity_search(query, k=k)
-
-    if not docs:
-        return ""
-
-    parts = []
-
-    for i, doc in enumerate(docs):
-        source = doc.metadata.get("source", "Unknown")
-        page = doc.metadata.get("page", None)
-
-        citation = f"[Source: {source}"
-        if page is not None:
-            citation += f", Page {page + 1}"
-        citation += "]"
-
-        parts.append(f"{doc.page_content}\n{citation}")
-
-    return "\n\n---\n\n".join(parts)
+COLLECTION = "autoflow_bge_v15"
+lock = RLock()
 
 
-def retrieve_documents(
-    query: str, k: int = 4
-) -> List[Dict]:
-    """Retrieve documents with full metadata."""
+@lru_cache(maxsize=1)
+def store():
+    client = QdrantClient(path=os.getenv("QDRANT_PATH", "./qdrant_data"))
+    if not client.collection_exists(COLLECTION):
+        client.create_collection(COLLECTION, vectors_config=models.VectorParams(
+            size=384, distance=models.Distance.COSINE))
+    return client
 
-    if vectorstore is None:
-        print("[Warning] RAG retrieval attempted but Pinecone is not configured.")
-        return []
 
-    docs = vectorstore.similarity_search(query, k=k)
+@lru_cache(maxsize=1)
+def encoder():
+    from sentence_transformers import SentenceTransformer
+    return SentenceTransformer("BAAI/bge-small-en-v1.5", device="cpu")
 
-    results = []
 
-    for doc in docs:
-        results.append({
-            "content": doc.page_content,
-            "source": doc.metadata.get("source", "Unknown"),
-            "page": doc.metadata.get("page"),
-            "file_type": doc.metadata.get("file_type", "unknown"),
-            "metadata": doc.metadata,
-        })
+def matches(field, value):
+    return models.FieldCondition(key=field, match=models.MatchValue(value=value))
 
-    return results
+
+def delete_document(user_id, upload_id):
+    with lock:
+        store().delete(COLLECTION, models.Filter(must=[
+            matches("user", user_id), matches("upload", upload_id)]), wait=True)
+
+
+def index_document(documents, user_id, upload_id, agent_id, source):
+    if not documents or len(documents) > 2000:
+        raise ValueError("Empty or oversized document")
+    with lock:
+        texts = [doc.page_content for doc in documents]
+        vectors = encoder().encode(texts, normalize_embeddings=True)
+        points = []
+        for index, (doc, vector) in enumerate(zip(documents, vectors, strict=True)):
+            points.append(models.PointStruct(
+                id=str(uuid5(NAMESPACE_URL, f"{user_id}/{upload_id}/{index}")),
+                vector=vector.tolist(),
+                payload={"user": user_id, "agent": agent_id, "upload": upload_id,
+                         "source": source, "page": doc.metadata.get("page"), "text": doc.page_content}))
+        client = store()
+        client.upsert(COLLECTION, points=points, wait=True)
+        client.delete(COLLECTION, models.Filter(
+            must=[matches("user", user_id), matches("upload", upload_id)],
+            must_not=[models.HasIdCondition(has_id=[point.id for point in points])],
+        ), wait=True)
+    return len(points)
+
+
+def retrieve_context(query, user_id, agent_id=None):
+    scope = [matches("agent", "shared")]
+    if agent_id:
+        scope.append(matches("agent", agent_id))
+    with lock:
+        vector = encoder().encode(query, normalize_embeddings=True)
+        results = store().query_points(COLLECTION, query=vector.tolist(), limit=4,
+            query_filter=models.Filter(must=[matches("user", user_id)], should=scope))
+    excerpts = []
+    for hit in results.points:
+        data = hit.payload
+        page = f", p. {data['page'] + 1}" if data["page"] is not None else ""
+        excerpts.append(f"{data['text']}\n[Source: {data['source']}{page}]")
+    return "\n\n".join(excerpts)

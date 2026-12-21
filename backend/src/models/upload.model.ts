@@ -39,6 +39,8 @@ const uploadSchema = new mongoose.Schema(
       default: 'processing',
     },
 
+    indexVersion: { type: Number },
+
     chunks: {
       type: Number,
       default: 0,

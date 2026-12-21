@@ -1,3 +1,4 @@
+import re
 import requests
 
 def github_tool(
@@ -8,7 +9,9 @@ def github_tool(
         f"https://api.github.com/repos/{repo}"
     )
 
-    response = requests.get(url)
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", repo):
+        return "Expected owner/repository"
+    response = requests.get(url, timeout=10, allow_redirects=False)
 
     if response.status_code != 200:
         return "Repository not found"

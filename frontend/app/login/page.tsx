@@ -1,5 +1,6 @@
 'use client'
 
+import { isAxiosError } from 'axios'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -32,10 +33,11 @@ export default function LoginPage() {
       const response = await api.post('/auth/login', { email, password })
       setUser(response.data.user)
       router.push('/chat')
-    } catch (err: any) {
+    } catch (error) {
+      const err = isAxiosError(error) ? error : undefined
       setError(
-        err.response?.data?.message ||
-          err.response?.data?.errors?.[0] ||
+        err?.response?.data?.message ||
+          err?.response?.data?.errors?.[0] ||
           'Login failed. Please try again.'
       )
     } finally {

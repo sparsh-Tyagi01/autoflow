@@ -13,7 +13,7 @@ import { AuthRequest } from '../middleware/auth.middleware'
 const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(12, 'Password must be at least 12 characters').refine(value => Buffer.byteLength(value) <= 72, 'Password exceeds 72 bytes'),
 })
 
 const loginSchema = z.object({
@@ -62,7 +62,7 @@ export async function register(
       password: hashedPassword,
     })
 
-    const token = generateToken(user._id.toString())
+    const token = generateToken(user._id.toString(), user.sessionVersion)
 
     setTokenCookie(res, token)
 
@@ -117,7 +117,7 @@ export async function login(
       })
     }
 
-    const token = generateToken(user._id.toString())
+    const token = generateToken(user._id.toString(), user.sessionVersion)
 
     setTokenCookie(res, token)
 
@@ -137,6 +137,7 @@ export async function login(
   }
 }
 
+import { disconnectSession, disconnectUser } from '../socket/socket'
 import { blacklistToken } from '../database/redis'
 
 export async function logout(
@@ -147,10 +148,11 @@ export async function logout(
     const token = req.cookies.token
     if (token) {
       // Blacklist token for 7 days (matching setTokenCookie maxAge)
+      disconnectSession(token)
       await blacklistToken(token, 7 * 24 * 60 * 60)
     }
   } catch (error) {
-    console.error('Failed to blacklist token:', error)
+    return res.status(503).json({ message: 'Could not revoke session' })
   }
 
   res.cookie('token', '', {
@@ -189,4 +191,30 @@ export async function getMe(
       message: 'Internal server error',
     })
   }
+}
+export async function updateProfile(req: AuthRequest, res: Response) {
+  const data = z.strictObject({ name: z.string().trim().min(2).max(100) }).safeParse(req.body)
+  if (!data.success) return res.status(400).json({ message: 'Invalid name' })
+  await User.updateOne({ _id: req.userId }, { $set: data.data })
+  return getMe(req, res)
+}
+
+export async function changePassword(req: AuthRequest, res: Response) {
+  const data = z.strictObject({
+    current: z.string().min(1),
+    newPassword: z.string().min(12).refine(value => Buffer.byteLength(value) <= 72),
+  }).safeParse(req.body)
+  if (!data.success) return res.status(400).json({ message: 'Use at least 12 characters and at most 72 bytes' })
+  const user = await User.findById(req.userId)
+  if (!user || !await bcrypt.compare(data.data.current, user.password)) {
+    return res.status(403).json({ message: 'Incorrect password' })
+  }
+  const updated = await User.findOneAndUpdate({ _id: user._id, password: user.password }, {
+    $set: { password: await bcrypt.hash(data.data.newPassword, 12) },
+    $inc: { sessionVersion: 1 },
+  }, { new: true })
+  if (!updated) return res.sendStatus(409)
+  disconnectUser(user.id)
+  setTokenCookie(res, generateToken(user.id, updated.sessionVersion))
+  return res.sendStatus(204)
 }

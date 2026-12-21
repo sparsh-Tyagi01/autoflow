@@ -1,5 +1,6 @@
 'use client'
 
+import { isAxiosError } from 'axios'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -26,19 +27,20 @@ export default function RegisterPage() {
       return
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters')
+    if (password.length < 12) {
+      setError('Password must be at least 12 characters')
       return
     }
 
     try {
       setLoading(true)
       await api.post('/auth/register', { name, email, password })
-      router.push('/login')
-    } catch (err: any) {
+      router.push('/chat')
+    } catch (error) {
+      const err = isAxiosError(error) ? error : undefined
       setError(
-        err.response?.data?.message ||
-          err.response?.data?.errors?.[0] ||
+        err?.response?.data?.message ||
+          err?.response?.data?.errors?.[0] ||
           'Registration failed. Please try again.'
       )
     } finally {
@@ -130,7 +132,7 @@ export default function RegisterPage() {
                 </button>
               </div>
               <p className="text-xs text-muted-foreground mt-1.5">
-                Must be at least 6 characters
+                Must be at least 12 characters
               </p>
             </div>
 

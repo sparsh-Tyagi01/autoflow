@@ -14,21 +14,13 @@ import {
 } from 'lucide-react'
 import { useAgentStore, Agent } from '@/store/agent-store'
 
+import { api } from '@/lib/axios'
+import type { Connection } from '@/components/provider-settings'
+
 const TOOLS_LIST = [
-  { id: 'browser', label: 'Web Browser', icon: '🌐' },
-  { id: 'send_email', label: 'Email', icon: '📧' },
+  { id: 'web_search', label: 'Tavily web search', icon: '🔎' },
   { id: 'github', label: 'GitHub', icon: '🐙' },
   { id: 'calculator', label: 'Calculator', icon: '🧮' },
-  { id: 'read_file', label: 'File Reader', icon: '📄' },
-  { id: 'database', label: 'Database', icon: '🗄️' },
-  { id: 'rag_search', label: 'RAG Search', icon: '🔍' },
-]
-
-const MODELS = [
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
-  { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini' },
-  { id: 'gpt-4.1', label: 'GPT-4.1' },
-  { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
 ]
 
 const COLORS = [
@@ -41,13 +33,18 @@ const COLORS = [
 export default function AgentsPage() {
   const { agents, loading, fetchAgents, createAgent, updateAgent, deleteAgent } =
     useAgentStore()
+  const [connections, setConnections] = useState<Connection[]>([])
+  useEffect(() => {
+    api.get('/providers').then(response => setConnections(response.data.filter((item: Connection) => item.provider !== 'tavily'))).catch(() => setConnections([]))
+  }, [])
   const [showCreate, setShowCreate] = useState(false)
   const [editAgent, setEditAgent] = useState<Agent | null>(null)
   const [form, setForm] = useState({
     name: '',
     description: '',
     systemPrompt: 'You are a helpful AI assistant.',
-    model: 'gemini-2.5-flash-lite',
+    provider: connections[0]?.provider || '',
+      model: connections[0]?.model || '',
     temperature: 0.7,
     maxTokens: 4096,
     tools: [] as string[],
@@ -58,14 +55,15 @@ export default function AgentsPage() {
 
   useEffect(() => {
     fetchAgents()
-  }, [])
+  }, [fetchAgents])
 
   const resetForm = () => {
     setForm({
       name: '',
       description: '',
       systemPrompt: 'You are a helpful AI assistant.',
-      model: 'gemini-2.5-flash-lite',
+      provider: connections[0]?.provider || '',
+      model: connections[0]?.model || '',
       temperature: 0.7,
       maxTokens: 4096,
       tools: [],
@@ -88,10 +86,11 @@ export default function AgentsPage() {
       name: agent.name,
       description: agent.description,
       systemPrompt: agent.systemPrompt,
+      provider: agent.provider || '',
       model: agent.model,
       temperature: agent.temperature,
       maxTokens: agent.maxTokens,
-      tools: agent.tools,
+      tools: agent.tools.filter(name => TOOLS_LIST.some(tool => tool.id === name)),
       memoryEnabled: agent.memoryEnabled,
       ragEnabled: agent.ragEnabled,
       color: agent.color,
@@ -303,15 +302,17 @@ export default function AgentsPage() {
                   <div>
                     <label className="text-sm font-medium mb-1.5 block">Model</label>
                     <select
-                      value={form.model}
-                      onChange={(e) => setForm({ ...form, model: e.target.value })}
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50"
+                      value={form.provider}
+                      onChange={e => {
+                        const connection = connections.find(item => item.provider === e.target.value)
+                        if (connection) setForm({ ...form, ...connection })
+                      }}
+                      className="w-full rounded-lg border bg-background p-3"
                     >
-                      {MODELS.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
+                      <option disabled value="">Connect a model in Settings</option>
+                      {connections.map(item => <option key={item.provider} value={item.provider}>
+                        {item.provider} · {item.model}
+                      </option>)}
                     </select>
                   </div>
 
@@ -407,7 +408,7 @@ export default function AgentsPage() {
 
                   {/* Submit */}
                   <button
-                    onClick={handleSave}
+                    disabled={!form.provider || !form.name.trim()} onClick={handleSave}
                     className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium hover:opacity-90 transition-opacity"
                   >
                     {editAgent ? 'Save Changes' : 'Create Agent'}

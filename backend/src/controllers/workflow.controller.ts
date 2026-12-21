@@ -6,18 +6,51 @@ import { Workflow } from '../models/workflow.model'
 
 import { AuthRequest } from '../middleware/auth.middleware'
 
-const createWorkflowSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  description: z.string().optional(),
-  nodes: z.array(z.any()).optional(),
-  edges: z.array(z.any()).optional(),
-  trigger: z
-    .object({
-      type: z.enum(['manual', 'schedule', 'webhook', 'event']).optional(),
-      config: z.any().optional(),
-    })
-    .optional(),
+import { workflowExecutionQueue } from '../services/queue.service'
+import { modelSchema, providerSchema } from '../services/providers'
+
+const baseNode = z.object({
+  id: z.string().min(1).max(100),
+  label: z.string().min(1).max(120),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
 })
+const node = z.discriminatedUnion('type', [
+  baseNode.extend({ type: z.literal('trigger'), config: z.strictObject({}).optional() }),
+  baseNode.extend({ type: z.literal('ai'), config: z.strictObject({
+    prompt: z.string().trim().min(1).max(16000),
+    provider: providerSchema.optional(), model: modelSchema.optional(),
+    temperature: z.number().min(0).max(2).optional(),
+    systemPrompt: z.string().max(8000).optional(),
+  }) }),
+  baseNode.extend({ type: z.literal('delay'), config: z.strictObject({
+    duration: z.number().int().min(1).max(60000),
+  }) }),
+])
+
+const createWorkflowSchema = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(2000).optional(),
+  nodes: z.array(node).max(20).optional(),
+  edges: z.array(z.never()).optional(),
+  trigger: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('manual') }),
+    z.object({ type: z.literal('schedule'), config: z.object({
+      cron: z.enum(['0 * * * *', '0 9 * * *', '0 9 * * 1']),
+    }) }),
+  ]).optional(),
+})
+const updateSchema = createWorkflowSchema.partial().extend({
+  status: z.enum(['draft', 'active', 'paused', 'archived']).optional(),
+})
+
+export async function triggerWorkflow(req: AuthRequest, res: Response) {
+  const workflow = await Workflow.findOne({ _id: req.params.id, userId: req.userId, status: 'active' })
+  if (!workflow) return res.sendStatus(404)
+  if (!workflow.nodes.some(step => step.type === 'ai')) return res.sendStatus(422)
+  const job = await workflowExecutionQueue.add('manual', { workflowId: workflow.id },
+    { removeOnComplete: 100, removeOnFail: 100 })
+  res.status(202).json({ jobId: job.id })
+}
 
 export async function createWorkflow(
   req: AuthRequest,
@@ -105,13 +138,15 @@ export async function updateWorkflow(
   res: Response
 ) {
   try {
+    const parsed = updateSchema.safeParse(req.body)
+    if (!parsed.success) return res.status(400).json({ message: 'Invalid workflow update' })
     const workflow = await Workflow.findOneAndUpdate(
       {
         _id: req.params.id,
         userId: req.userId,
       },
-      req.body,
-      { new: true }
+      { $set: parsed.data },
+      { new: true, runValidators: true }
     )
 
     if (!workflow) {

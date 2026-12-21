@@ -1,7 +1,7 @@
 import express from 'express'
 
 import {
-  createWorkflow,
+  createWorkflow, triggerWorkflow,
   getWorkflows,
   getWorkflowById,
   updateWorkflow,
@@ -15,6 +15,7 @@ const router = express.Router()
 router.use(protect)
 
 router.post('/', createWorkflow)
+router.post('/:id/trigger', triggerWorkflow)
 
 router.get('/', getWorkflows)
 

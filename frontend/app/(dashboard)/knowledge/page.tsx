@@ -10,8 +10,9 @@ import {
   AlertCircle,
   Loader2,
   File,
-  X,
+
 } from 'lucide-react'
+import { socket } from '@/lib/socket'
 import { api } from '@/lib/axios'
 
 interface UploadItem {
@@ -20,6 +21,7 @@ interface UploadItem {
   mimeType: string
   size: number
   status: 'processing' | 'ready' | 'failed'
+  indexVersion?: number
   chunks: number
   createdAt: string
 }
@@ -31,16 +33,14 @@ function formatFileSize(bytes: number): string {
 }
 
 export default function KnowledgePage() {
+  const [notice, setNotice] = useState('')
   const [uploads, setUploads] = useState<UploadItem[]>([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
   const [dragActive, setDragActive] = useState(false)
 
   useEffect(() => {
-    fetchUploads()
-  }, [])
-
-  const fetchUploads = async () => {
+    const fetchUploads = async () => {
     try {
       const response = await api.get('/knowledge')
       setUploads(response.data)
@@ -50,6 +50,15 @@ export default function KnowledgePage() {
       setLoading(false)
     }
   }
+
+    fetchUploads()
+    socket.on('knowledge:update', fetchUploads)
+    socket.on('connect', fetchUploads)
+    return () => {
+      socket.off('knowledge:update', fetchUploads)
+      socket.off('connect', fetchUploads)
+    }
+  }, [])
 
   const handleUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -167,7 +176,7 @@ export default function KnowledgePage() {
           </div>
         </div>
 
-        {/* Files List */}
+        <p role="status">{notice}</p>
         {loading ? (
           <div className="flex items-center justify-center h-40">
             <div className="h-8 w-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
@@ -219,10 +228,22 @@ export default function KnowledgePage() {
                           upload.status === 'processing' ? 'animate-spin' : ''
                         }`}
                       />
-                      {status.label}
+                      {upload.status === 'ready' && !upload.indexVersion ? 'Re-index required' : status.label}
                     </div>
 
                     <button
+                      disabled={upload.status === 'processing'}
+                      onClick={async () => {
+                        try {
+                          await api.post('/knowledge/' + upload._id + '/reindex')
+                          const response = await api.get('/knowledge')
+                          setUploads(response.data)
+                          setNotice('Re-index requested')
+                        } catch {
+                          setNotice('Could not re-index this document')
+                        }
+                      }}>Re-index</button>
+                    <button disabled={upload.status === 'processing'} aria-label="Delete document"
                       onClick={() => handleDelete(upload._id)}
                       className="p-2 rounded-lg hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
                     >

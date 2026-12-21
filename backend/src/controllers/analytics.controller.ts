@@ -1,3 +1,4 @@
+import { Types } from 'mongoose'
 import { Response } from 'express'
 
 import { Analytics } from '../models/analytics.model'
@@ -13,7 +14,7 @@ export async function getDashboardStats(
   res: Response
 ) {
   try {
-    const userId = req.userId
+    const userId = new Types.ObjectId(req.userId)
 
     const [
       totalConversations,

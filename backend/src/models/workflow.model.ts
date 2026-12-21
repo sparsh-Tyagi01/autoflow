@@ -65,6 +65,8 @@ const workflowSchema = new mongoose.Schema(
       config: { type: mongoose.Schema.Types.Mixed, default: {} },
     },
 
+    lastOutput: { type: String, maxlength: 64000 },
+    lastRunStatus: { type: String, enum: ['succeeded', 'failed'] },
     lastRunAt: { type: Date },
 
     runCount: { type: Number, default: 0 },

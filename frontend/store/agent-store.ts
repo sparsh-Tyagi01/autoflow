@@ -6,6 +6,7 @@ export interface Agent {
   name: string
   description: string
   systemPrompt: string
+  provider: string
   model: string
   temperature: number
   maxTokens: number
@@ -30,7 +31,7 @@ interface AgentStore {
   setSelectedAgent: (agent: Agent | null) => void
 }
 
-export const useAgentStore = create<AgentStore>((set, get) => ({
+export const useAgentStore = create<AgentStore>((set) => ({
   agents: [],
   loading: false,
   selectedAgent: null,

@@ -1,7 +1,8 @@
 import { Queue, Worker, Job } from 'bullmq'
-import path from 'path'
+
 import fs from 'fs'
-import axios from 'axios'
+import { ai, resolveProvider } from './providers'
+import { Workflow } from '../models/workflow.model'
 import { Upload } from '../models/upload.model'
 import { emitNotification, getIO } from '../socket/socket'
 
@@ -55,32 +56,22 @@ export function startIngestionWorker() {
           throw new Error(`File not found at path: ${filePath}`)
         }
 
-        // Read file contents
-        const fileBuffer = fs.readFileSync(filePath)
-        const blob = new Blob([fileBuffer])
+        const upload = await Upload.findOne({ _id: uploadId, userId })
+        if (!upload) return
         const formData = new FormData()
-        formData.append('file', blob, originalName)
+        formData.append('file', new Blob([await fs.promises.readFile(filePath)]), originalName)
+        formData.append('user_id', userId)
+        formData.append('upload_id', uploadId)
+        if (upload.agentId) formData.append('agent_id', upload.agentId.toString())
+        const aiResponse = await ai.post('/rag/upload', formData)
 
-        const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000'
-        console.log(`[Queue Worker] Forwarding ingestion payload to AI service at ${aiServiceUrl}/rag/upload`)
-
-        const aiResponse = await axios.post(
-          `${aiServiceUrl}/rag/upload`,
-          formData,
-          {
-            headers: {
-              'Content-Type': 'multipart/form-data',
-            },
-          }
-        )
-
-        console.log(`[Queue Worker] AI service success: parsed ${aiResponse.data.chunks} chunks`)
-
-        // Update MongoDB Upload status to ready
-        await Upload.findByIdAndUpdate(uploadId, {
-          status: 'ready',
-          chunks: aiResponse.data.chunks || 0,
+        const saved = await Upload.findByIdAndUpdate(uploadId, {
+          status: 'ready', indexVersion: 1, chunks: aiResponse.data.chunks,
         })
+        if (!saved) {
+          await ai.delete('/rag/' + userId + '/' + uploadId)
+          return
+        }
 
         // Notify client via Socket.IO
         try {
@@ -125,7 +116,7 @@ export function startIngestionWorker() {
           console.warn('[Queue Worker] Failed to send socket notification:', socketErr)
         }
 
-        throw error // Re-throw to let BullMQ mark job as failed
+        throw new Error('Worker failed') // Re-throw to let BullMQ mark job as failed
       }
     },
     {
@@ -139,7 +130,7 @@ export function startIngestionWorker() {
   })
 
   ingestionWorker.on('failed', (job, err) => {
-    console.error(`[Queue Worker] Job ${job?.id} failed with error:`, err)
+    console.error(`[Queue Worker] Job ${job?.id} failed with error:`, err.message)
   })
 
   console.log('[Queue Worker] Document ingestion background worker started')
@@ -171,7 +162,7 @@ export async function syncWorkflowSchedule(workflow: any) {
       { workflowId: workflow._id.toString() },
       {
         repeat: {
-          pattern: cronPattern,
+          pattern: cronPattern, tz: 'UTC',
         },
         jobId: workflow._id.toString(),
       }
@@ -202,7 +193,6 @@ export function startWorkflowWorker() {
       console.log(`[Queue Worker] Executing scheduled workflow: ${workflowId}`)
 
       try {
-        const { Workflow } = require('../models/workflow.model')
         const workflow = await Workflow.findById(workflowId)
         if (!workflow) {
           console.warn(`[Queue Worker] Workflow ${workflowId} not found, ignoring.`)
@@ -214,8 +204,12 @@ export function startWorkflowWorker() {
           return
         }
 
+        if (job.name !== 'manual' && workflow.trigger?.type !== 'schedule') return
         console.log(`[Queue Worker] Running nodes for workflow "${workflow.name}"`)
         
+        if (workflow.edges.length || !workflow.nodes.some((step) => step.type === 'ai')) {
+          throw new Error('Expected a linear workflow with an AI step')
+        }
         let context = "Workflow execution triggered."
         
         // Simple sequential nodes execution
@@ -224,49 +218,29 @@ export function startWorkflowWorker() {
           
           if (node.type === 'ai') {
             const prompt = node.config?.prompt || "Execute automated task step"
-            const model = node.config?.model || "gemini-2.5-flash-lite"
-            
-            const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000'
-            const response = await axios.post(`${aiServiceUrl}/agents/run`, {
-              message: `${prompt}\nContext: ${context}`,
-              conversation_id: `workflow-${workflowId}`,
-              agent_config: {
-                model,
-                temperature: node.config?.temperature || 0.7,
-                system_prompt: node.config?.systemPrompt || "You are an automated workflow agent."
-              }
+            const userId = workflow.userId.toString()
+            const provider = await resolveProvider(userId, node.config?.provider, node.config?.model)
+            const response = await ai.post('/agents/run', {
+              ...provider, user_id: userId, message: prompt + '\nContext: ' + context,
+              temperature: node.config?.temperature ?? 0.7,
+              system_prompt: node.config?.systemPrompt || 'Complete this workflow step.',
             })
-            
-            context = response.data.response || "AI step completed."
-            console.log(`[Queue Worker] AI node output: ${context.substring(0, 120)}...`)
+            context = response.data.response
           } else if (node.type === 'api') {
-            const url = node.config?.url
-            const method = node.config?.method || 'POST'
-            const headers = node.config?.headers || {}
-            const body = node.config?.body || {}
-            
-            if (url) {
-              const response = await axios({
-                method,
-                url,
-                headers,
-                data: {
-                  ...body,
-                  context
-                }
-              })
-              context = JSON.stringify(response.data)
-              console.log(`[Queue Worker] API node response: ${context.substring(0, 120)}...`)
-            }
+            throw new Error('HTTP integration requires an approved destination')
           } else if (node.type === 'delay') {
             const duration = node.config?.duration || 1000
             await new Promise(resolve => setTimeout(resolve, duration))
+          } else if (node.type !== 'trigger') {
+            throw new Error('Unsupported workflow step')
           }
         }
 
         // Update last run metrics in MongoDB
         await Workflow.findByIdAndUpdate(workflowId, {
           lastRunAt: new Date(),
+          lastOutput: context.slice(0, 64000),
+          lastRunStatus: 'succeeded',
           $inc: { runCount: 1 }
         })
 
@@ -285,8 +259,11 @@ export function startWorkflowWorker() {
         }
 
       } catch (error: any) {
+        await Workflow.updateOne({ _id: workflowId }, {
+          lastRunAt: new Date(), lastRunStatus: 'failed', lastOutput: '',
+        })
         console.error(`[Queue Worker] Scheduled workflow ${workflowId} execution failed:`, error.message || error)
-        throw error
+        throw new Error('Worker failed')
       }
     },
     {
@@ -300,9 +277,8 @@ export function startWorkflowWorker() {
   })
 
   workflowWorker.on('failed', (job, err) => {
-    console.error(`[Queue Worker] Workflow job ${job?.id} failed with error:`, err)
+    console.error(`[Queue Worker] Workflow job ${job?.id} failed with error:`, err.message)
   })
 
   console.log('[Queue Worker] Scheduled workflows background worker started')
 }
-

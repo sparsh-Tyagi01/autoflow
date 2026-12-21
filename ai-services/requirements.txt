@@ -26,3 +26,8 @@ playwright
 aiosmtplib
 requests
 pymongo
+langchain-openai>=1.2,<2
+langchain-anthropic>=1.4,<2
+qdrant-client>=1.14,<2
+docx2txt
+httpx

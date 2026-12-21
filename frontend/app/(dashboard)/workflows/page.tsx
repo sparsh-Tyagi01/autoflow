@@ -8,9 +8,9 @@ import {
   Play,
   Pause,
   Trash2,
-  Settings,
+
   Zap,
-  Clock,
+
   GitBranch,
   X,
 } from 'lucide-react'
@@ -21,23 +21,15 @@ interface WorkflowItem {
   name: string
   description: string
   status: 'draft' | 'active' | 'paused' | 'archived'
-  nodes: any[]
-  edges: any[]
-  trigger: { type: string; config: any }
+  nodes: unknown[]
+  edges: unknown[]
+  trigger: { type: string; config: unknown }
   runCount: number
+  lastOutput?: string
+  lastRunStatus?: 'succeeded' | 'failed'
   lastRunAt: string | null
   createdAt: string
 }
-
-const NODE_TYPES = [
-  { type: 'trigger', label: 'Trigger', icon: '⚡', color: 'bg-amber-500' },
-  { type: 'ai', label: 'AI Reasoning', icon: '🧠', color: 'bg-violet-500' },
-  { type: 'condition', label: 'Condition', icon: '🔀', color: 'bg-cyan-500' },
-  { type: 'action', label: 'Action', icon: '⚙️', color: 'bg-emerald-500' },
-  { type: 'delay', label: 'Delay', icon: '⏱️', color: 'bg-orange-500' },
-  { type: 'approval', label: 'Approval', icon: '✅', color: 'bg-pink-500' },
-  { type: 'api', label: 'API Call', icon: '🌐', color: 'bg-blue-500' },
-]
 
 export default function WorkflowsPage() {
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([])
@@ -46,14 +38,11 @@ export default function WorkflowsPage() {
   const [form, setForm] = useState({
     name: '',
     description: '',
-    trigger: 'manual',
+    trigger: 'manual', prompt: '', cron: '0 * * * *',
   })
 
   useEffect(() => {
-    fetchWorkflows()
-  }, [])
-
-  const fetchWorkflows = async () => {
+    const fetchWorkflows = async () => {
     try {
       const response = await api.get('/workflows')
       setWorkflows(response.data)
@@ -64,13 +53,17 @@ export default function WorkflowsPage() {
     }
   }
 
+    fetchWorkflows()
+  }, [])
+
+  const [notice, setNotice] = useState('')
   const handleCreate = async () => {
     if (!form.name.trim()) return
     try {
       const response = await api.post('/workflows', {
         name: form.name,
         description: form.description,
-        trigger: { type: form.trigger },
+        trigger: { type: form.trigger, config: { cron: form.cron } },
         nodes: [
           {
             id: 'trigger-1',
@@ -79,11 +72,12 @@ export default function WorkflowsPage() {
             config: {},
             position: { x: 250, y: 50 },
           },
+          { id: 'ai-1', type: 'ai', label: 'AI task', config: { prompt: form.prompt } },
         ],
         edges: [],
       })
       setWorkflows([response.data, ...workflows])
-      setForm({ name: '', description: '', trigger: 'manual' })
+      setForm({ name: '', description: '', trigger: 'manual', prompt: '', cron: '0 * * * *' })
       setShowCreate(false)
     } catch (error) {
       console.error(error)
@@ -138,20 +132,7 @@ export default function WorkflowsPage() {
           </button>
         </div>
 
-        {/* Node Types Preview */}
-        <div className="flex flex-wrap gap-2 mb-8">
-          {NODE_TYPES.map((node) => (
-            <div
-              key={node.type}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-border/50 bg-card/50 text-xs"
-            >
-              <span>{node.icon}</span>
-              <span>{node.label}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Workflow List */}
+        <p role="status">{notice}</p>
         {loading ? (
           <div className="flex items-center justify-center h-64">
             <div className="h-8 w-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
@@ -183,7 +164,15 @@ export default function WorkflowsPage() {
                       <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-orange-500/10 to-amber-500/10 flex items-center justify-center">
                         <GitBranch className="h-6 w-6 text-orange-500" />
                       </div>
-                      <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex gap-1">
+                        {workflow.status === 'active' && <button onClick={async () => {
+                          try {
+                            await api.post('/workflows/' + workflow._id + '/trigger')
+                            setNotice('Workflow queued')
+                          } catch {
+                            setNotice('Unable to queue workflow')
+                          }
+                        }}>Run now</button>}
                         <button
                           onClick={() => handleToggleStatus(workflow)}
                           className="p-2 rounded-lg hover:bg-muted transition-colors"
@@ -218,6 +207,10 @@ export default function WorkflowsPage() {
                       </span>
                     </div>
 
+                    {workflow.lastRunStatus && <details className="mb-4">
+                      <summary>Latest run · {workflow.lastRunStatus}</summary>
+                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{workflow.lastOutput}</pre>
+                    </details>}
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>{workflow.nodes?.length || 0} nodes</span>
                       <span>
@@ -292,12 +285,17 @@ export default function WorkflowsPage() {
                     >
                       <option value="manual">Manual</option>
                       <option value="schedule">Schedule</option>
-                      <option value="webhook">Webhook</option>
-                      <option value="event">Event</option>
                     </select>
                   </div>
-
-                  <button
+                  {form.trigger === 'schedule' && <select aria-label="Schedule" className="w-full bg-background"
+                    value={form.cron} onChange={e => setForm({ ...form, cron: e.target.value })}>
+                    <option value="0 * * * *">Hourly</option>
+                    <option value="0 9 * * *">Daily at 09:00 UTC</option>
+                    <option value="0 9 * * 1">Monday at 09:00 UTC</option>
+                  </select>}
+                  <textarea aria-label="AI task" className="w-full rounded-xl border p-3" placeholder="Describe the AI task"
+                    value={form.prompt} onChange={e => setForm({ ...form, prompt: e.target.value })} />
+                  <button disabled={!form.prompt.trim() || !form.name.trim()}
                     onClick={handleCreate}
                     className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium hover:opacity-90 transition-opacity"
                   >

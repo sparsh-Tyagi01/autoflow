@@ -54,7 +54,12 @@ export async function getMessages(
   res: Response
 ) {
   const { conversationId } = req.params
-  const cacheKey = `messages:${conversationId}`
+  if (typeof conversationId !== 'string' || !/^[0-9a-f]{24}$/.test(conversationId)) {
+    return res.sendStatus(400)
+  }
+  const conversation = await Conversation.exists({ _id: conversationId, userId: req.userId })
+  if (!conversation) return res.sendStatus(404)
+  const cacheKey = `user:${req.userId}:messages:${conversationId}`
 
   try {
     // 1. Try reading from Redis Cache

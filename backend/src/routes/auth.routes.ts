@@ -4,7 +4,7 @@ import {
   register,
   login,
   logout,
-  getMe,
+  getMe, updateProfile, changePassword,
 } from '../controllers/auth.controller'
 
 import { protect } from '../middleware/auth.middleware'
@@ -18,5 +18,8 @@ router.post('/login', login)
 router.post('/logout', logout)
 
 router.get('/me', protect, getMe)
+
+router.put('/profile', protect, updateProfile)
+router.put('/password', protect, changePassword)
 
 export default router

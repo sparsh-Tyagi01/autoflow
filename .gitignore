@@ -29,6 +29,7 @@ uploads/
 
 # ChromaDB
 chroma_db/
+qdrant_data/
 
 # Logs
 *.log

@@ -1,36 +1,33 @@
 import os
+from secrets import compare_digest
 
 from dotenv import load_dotenv
-
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from app.routes.chat_route import router as chat_router
-from app.routes.rag_route import router as rag_router
-from app.routes.agent_route import router as agent_router
+from fastapi import Depends, FastAPI, Header, HTTPException
 
 load_dotenv()
+# All model calls use credentials supplied by the authenticated gateway.
+for variable in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+                 "GROQ_API_KEY", "OPENROUTER_API_KEY", "TAVILY_API_KEY"):
+    os.environ.pop(variable, None)
+# Provider inputs and private documents stay out of external traces.
+for variable in ("LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING", "LANGSMITH_TRACING"):
+    os.environ[variable] = "false"
 
-app = FastAPI()
+from app.routes.agent_route import router as agents
+from app.routes.rag_route import router as rag
 
-CLIENT_URL = os.getenv(
-    "CLIENT_URL"
-)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[CLIENT_URL],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def authorize(authorization: str = Header(default="")):
+    secret = os.getenv("AI_SERVICE_SECRET", "")
+    if len(secret) < 32 or not compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(401, "Unauthorized")
 
-app.include_router(chat_router)
-app.include_router(rag_router, prefix="/rag")
-app.include_router(agent_router, prefix="/agents")
+
+app = FastAPI(dependencies=[Depends(authorize)], docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(agents, prefix="/agents")
+app.include_router(rag, prefix="/rag")
+
 
 @app.get("/")
-async def root():
-    return {
-        "message": "AI Service Running"
-    }
+def health():
+    return {"status": "ok"}

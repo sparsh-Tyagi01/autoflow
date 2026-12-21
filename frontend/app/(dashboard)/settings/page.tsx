@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
+import ProviderSettings from '@/components/provider-settings'
 import { motion } from 'framer-motion'
 import {
   User,
   Key,
   Palette,
-  Bell,
+
   Shield,
   Save,
   Check,
@@ -33,21 +34,29 @@ export default function SettingsPage() {
     confirm: '',
   })
 
-  useEffect(() => {
-    if (user) {
-      setProfile({ name: user.name, email: user.email })
+  const [error, setError] = useState('')
+  async function save() {
+    setError('')
+    try {
+      if (activeTab === 'security') {
+        if (passwords.newPassword !== passwords.confirm) return setError('Passwords do not match')
+        await api.put('/auth/password', { current: passwords.current, newPassword: passwords.newPassword })
+        window.location.reload()
+        return
+      }
+      const response = await api.put('/auth/profile', { name: profile.name })
+      setUser(response.data.user)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2000)
+    } catch {
+      setError('Update failed. Check your details and retry. Passwords require at least 12 characters.')
     }
-  }, [user])
-
-  const showSaved = () => {
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
   }
 
   const tabs = [
     { id: 'profile', label: 'Profile', icon: User },
     { id: 'appearance', label: 'Appearance', icon: Palette },
-    { id: 'notifications', label: 'Notifications', icon: Bell },
+    { id: 'providers', label: 'Model providers', icon: Key },
     { id: 'security', label: 'Security', icon: Shield },
   ]
 
@@ -132,7 +141,7 @@ export default function SettingsPage() {
                       />
                     </div>
                     <button
-                      onClick={showSaved}
+                      onClick={save}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity"
                     >
                       {saved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
@@ -174,29 +183,8 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              {activeTab === 'notifications' && (
-                <div className="space-y-6">
-                  <h2 className="text-xl font-semibold">Notifications</h2>
-
-                  {[
-                    { label: 'Workflow completed', desc: 'Get notified when a workflow finishes', default: true },
-                    { label: 'Agent errors', desc: 'Get notified when an agent encounters an error', default: true },
-                    { label: 'New team member', desc: 'Get notified when someone joins your workspace', default: false },
-                    { label: 'Usage alerts', desc: 'Get notified when token usage exceeds threshold', default: true },
-                  ].map((item) => (
-                    <div key={item.label} className="flex items-center justify-between py-3 border-b border-border/30 last:border-0">
-                      <div>
-                        <p className="text-sm font-medium">{item.label}</p>
-                        <p className="text-xs text-muted-foreground">{item.desc}</p>
-                      </div>
-                      <button className={`relative w-11 h-6 rounded-full transition-colors ${item.default ? 'bg-violet-500' : 'bg-muted'}`}>
-                        <div className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${item.default ? 'left-[22px]' : 'left-0.5'}`} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
+              {activeTab === 'providers' && <ProviderSettings />}
+              {error && <p role="alert">{error}</p>}
               {activeTab === 'security' && (
                 <div className="space-y-6">
                   <h2 className="text-xl font-semibold">Security</h2>
@@ -230,7 +218,7 @@ export default function SettingsPage() {
                       />
                     </div>
                     <button
-                      onClick={showSaved}
+                      onClick={save}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity"
                     >
                       Update Password

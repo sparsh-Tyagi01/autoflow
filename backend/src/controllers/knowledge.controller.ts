@@ -4,7 +4,8 @@ import path from 'path'
 
 import fs from 'fs'
 
-import axios from 'axios'
+import { ai } from '../services/providers'
+import { Agent } from '../models/agent.model'
 
 import { Upload } from '../models/upload.model'
 
@@ -29,6 +30,12 @@ export async function uploadFile(
       })
     }
 
+    if (req.body.agentId && (typeof req.body.agentId !== 'string' ||
+      !/^[a-f0-9]{24}$/.test(req.body.agentId) ||
+      !await Agent.exists({ _id: req.body.agentId, userId: req.userId }))) {
+      await fs.promises.unlink(req.file.path)
+      return res.sendStatus(404)
+    }
     const upload = await Upload.create({
       userId: req.userId,
       filename: req.file.filename,
@@ -40,19 +47,12 @@ export async function uploadFile(
       agentId: req.body.agentId || null,
     })
 
-    // Enqueue background processing job
-    await documentIngestionQueue.add(`ingest-${upload._id}`, {
-      uploadId: upload._id.toString(),
-      filePath: req.file.path,
-      originalName: req.file.originalname,
-      userId: req.userId!,
-    })
-
+    await enqueue(upload.id, upload.path, upload.originalName, req.userId!)
     console.log(`[HTTP Controller] Enqueued ingestion task for file: ${req.file.originalname}`)
 
     return res.status(201).json(upload)
   } catch (error) {
-    console.error(error)
+    console.error('Knowledge operation failed')
 
     return res.status(500).json({
       message: 'Upload failed',
@@ -69,9 +69,12 @@ export async function getUploads(
       userId: req.userId,
     }).sort({ createdAt: -1 })
 
-    return res.json(uploads)
+    return res.json(uploads.map(upload => {
+      const { path: _path, ...metadata } = upload.toObject()
+      return metadata
+    }))
   } catch (error) {
-    console.error(error)
+    console.error('Knowledge operation failed')
 
     return res.status(500).json({
       message: 'Failed to fetch uploads',
@@ -84,7 +87,7 @@ export async function deleteUpload(
   res: Response
 ) {
   try {
-    const upload = await Upload.findOneAndDelete({
+    const upload = await Upload.findOne({
       _id: req.params.id,
       userId: req.userId,
     })
@@ -95,7 +98,11 @@ export async function deleteUpload(
       })
     }
 
-    // Delete file from disk
+    if (upload.status === 'processing') {
+      return res.status(409).json({ message: 'Wait for processing to finish before deleting' })
+    }
+    await ai.delete('/rag/' + req.userId + '/' + upload.id)
+    await upload.deleteOne()
     if (fs.existsSync(upload.path)) {
       fs.unlinkSync(upload.path)
     }
@@ -104,10 +111,29 @@ export async function deleteUpload(
       message: 'Upload deleted',
     })
   } catch (error) {
-    console.error(error)
+    console.error('Knowledge operation failed')
 
     return res.status(500).json({
       message: 'Failed to delete upload',
     })
   }
+}
+
+async function enqueue(uploadId: string, filePath: string, originalName: string, userId: string) {
+  try {
+    await documentIngestionQueue.add('ingest-' + uploadId, { uploadId, filePath, originalName, userId },
+      { removeOnComplete: 100, removeOnFail: 100 })
+  } catch (error) {
+    await Upload.updateOne({ _id: uploadId, userId, status: 'processing' }, { status: 'failed' })
+    throw error
+  }
+}
+
+export async function reindex(req: AuthRequest, res: Response) {
+  const upload = await Upload.findOneAndUpdate({
+    _id: req.params.id, userId: req.userId, status: { $in: ['ready', 'failed'] },
+  }, { status: 'processing' }, { new: true })
+  if (!upload) return res.sendStatus(404)
+  await enqueue(upload.id, upload.path, upload.originalName, req.userId!)
+  res.status(202).json(upload)
 }

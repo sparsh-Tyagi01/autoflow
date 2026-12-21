@@ -23,12 +23,8 @@ const agentSchema = new mongoose.Schema(
       default: 'You are a helpful AI assistant.',
     },
 
-    model: {
-      type: String,
-      enum: ['gemini-2.5-flash-lite', 'gpt-4.1-mini', 'gpt-4.1', 'gemini-1.5-pro', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-1.5-flash'],
-      default: 'gemini-2.5-flash-lite',
-    },
-
+    provider: String,
+    model: { type: String, required: true },
     temperature: {
       type: Number,
       default: 0.7,

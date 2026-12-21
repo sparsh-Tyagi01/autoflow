@@ -5,8 +5,8 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Bot, ChevronDown, Sparkles } from 'lucide-react'
 
 import { Message, useChatStore } from '@/store/chat-store'
-import { useAgentStore, Agent } from '@/store/agent-store'
-import { useAuthStore } from '@/store/auth-store'
+import { useAgentStore } from '@/store/agent-store'
+
 import { api } from '@/lib/axios'
 import { socket } from '@/lib/socket'
 
@@ -31,7 +31,19 @@ export default function ChatWindow() {
     setLoading,
   } = useChatStore()
 
-  const { user } = useAuthStore()
+  const [connected, setConnected] = useState(socket.connected)
+  useEffect(() => {
+    const update = () => setConnected(socket.connected)
+    socket.on('connect', update)
+    socket.on('disconnect', update)
+    socket.on('connect_error', update)
+    return () => {
+      socket.off('connect', update)
+      socket.off('disconnect', update)
+      socket.off('connect_error', update)
+    }
+  }, [])
+  const pending = useRef<string | null>(null)
   const { agents, fetchAgents, selectedAgent, setSelectedAgent } = useAgentStore()
   const [showAgentPicker, setShowAgentPicker] = useState(false)
 
@@ -43,20 +55,25 @@ export default function ChatWindow() {
 
   useEffect(() => {
     fetchAgents()
-  }, [])
+  }, [fetchAgents])
 
   useEffect(() => {
     if (!currentConversationId) return
-    fetchMessages()
+    const controller = new AbortController()
+    if (pending.current !== currentConversationId) {
+      api.get('/conversations/' + currentConversationId + '/messages', { signal: controller.signal })
+        .then(({ data }) => {
+          if (!pending.current && !controller.signal.aborted) setMessages(data)
+        }).catch(() => {
+          if (!controller.signal.aborted) setMessages([])
+        })
+    }
 
-    // Join conversation room presence
-    socket.emit('join:conversation', currentConversationId)
-
-    // Listen for WebSocket stream events
-    socket.on('chat:start', () => {
-      setLoading(true)
-    })
-
+    const stop = () => {
+      pending.current = null
+      setLoading(false)
+    }
+    socket.on('disconnect', stop)
     socket.on('chat:token', (data: { token: string }) => {
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
@@ -74,7 +91,7 @@ export default function ChatWindow() {
     })
 
     socket.on('chat:end', (data: { message: string }) => {
-      setLoading(false)
+      stop()
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
         if (lastMsg && lastMsg.role === 'assistant') {
@@ -91,7 +108,7 @@ export default function ChatWindow() {
     })
 
     socket.on('chat:error', (data: { error: string }) => {
-      setLoading(false)
+      stop()
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
         if (lastMsg && lastMsg.role === 'assistant') {
@@ -108,38 +125,34 @@ export default function ChatWindow() {
     })
 
     return () => {
-      socket.emit('leave:conversation', currentConversationId)
+      controller.abort()
+      socket.off('disconnect', stop)
+      if (pending.current) socket.emit('chat:cancel')
+      stop()
       socket.off('chat:start')
       socket.off('chat:token')
       socket.off('chat:end')
       socket.off('chat:error')
     }
-  }, [currentConversationId])
-
-  const fetchMessages = async () => {
-    try {
-      const response = await api.get(
-        `/conversations/${currentConversationId}/messages`
-      )
-      setMessages(response.data)
-    } catch (error) {
-      console.error('Failed to fetch messages:', error)
-    }
-  }
+  }, [currentConversationId, setLoading, setMessages])
 
   const sendMessage = async (content: string) => {
+    if (loading || !socket.connected) return
+    setLoading(true)
     let activeConversationId = currentConversationId
 
     if (!activeConversationId) {
       try {
         const response = await api.post('/conversations')
         const newConversation = response.data
+        pending.current = newConversation._id
         useChatStore.setState((state) => ({
           conversations: [newConversation, ...state.conversations],
           currentConversationId: newConversation._id,
         }))
         activeConversationId = newConversation._id
       } catch (error) {
+        setLoading(false)
         console.error('Failed to auto-create conversation:', error)
         return
       }
@@ -152,6 +165,7 @@ export default function ChatWindow() {
       createdAt: new Date().toISOString(),
     }
 
+    pending.current = activeConversationId
     addMessage(userMessage)
     setLoading(true)
 
@@ -165,21 +179,10 @@ export default function ChatWindow() {
     })
 
     // Emit chat message over WebSocket
-    const agentConfig = selectedAgent
-      ? {
-          name: selectedAgent.name,
-          systemPrompt: selectedAgent.systemPrompt,
-          model: selectedAgent.model,
-          temperature: selectedAgent.temperature,
-          tools: selectedAgent.tools,
-        }
-      : undefined
-
     socket.emit('chat:message', {
       message: content,
       conversationId: activeConversationId,
-      agentConfig,
-      userId: user?.id,
+      agentId: selectedAgent?._id,
     })
   }
 
@@ -310,7 +313,9 @@ export default function ChatWindow() {
       </div>
 
       <div className="mt-4">
-        <ChatInput onSend={sendMessage} loading={loading} />
+        {loading && <button onClick={() => socket.emit('chat:cancel')}>Stop generation</button>}
+        {connected ? <ChatInput onSend={sendMessage} loading={loading} /> :
+          <button onClick={() => socket.connect()}>Chat disconnected · Reconnect</button>}
       </div>
     </div>
   )

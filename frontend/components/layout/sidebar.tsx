@@ -20,7 +20,7 @@ import {
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth-store'
 import { api } from '@/lib/axios'
-import { useRouter } from 'next/navigation'
+
 import { socket } from '@/lib/socket'
 import { useEffect } from 'react'
 
@@ -67,12 +67,12 @@ export default function Sidebar() {
   const pathname = usePathname()
   const { theme, setTheme } = useTheme()
   const { user } = useAuthStore()
-  const router = useRouter()
+
 
   useEffect(() => {
     if (user && user.id) {
       socket.connect()
-      socket.emit('join:user', user.id)
+
       console.log('Socket connected & joined user room:', user.id)
     } else {
       socket.disconnect()
@@ -86,7 +86,7 @@ export default function Sidebar() {
     try {
       await api.post('/auth/logout')
       useAuthStore.getState().setUser(null)
-      router.push('/login')
+      window.location.replace('/login')
     } catch (error) {
       console.error(error)
     }

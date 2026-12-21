@@ -7,7 +7,7 @@ import path from 'path'
 import crypto from 'crypto'
 
 import {
-  uploadFile,
+  uploadFile, reindex,
   getUploads,
   deleteUpload,
 } from '../controllers/knowledge.controller'
@@ -49,6 +49,7 @@ router.use(protect)
 
 router.post('/', upload.single('file'), uploadFile)
 
+router.post('/:id/reindex', reindex)
 router.get('/', getUploads)
 
 router.delete('/:id', deleteUpload)

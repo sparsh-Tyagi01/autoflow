@@ -11,14 +11,11 @@ export default function ConversationSidebar() {
     conversations,
     setConversations,
     setCurrentConversation,
-    currentConversationId,
+    currentConversationId, loading,
   } = useChatStore()
 
   useEffect(() => {
-    fetchConversations()
-  }, [])
-
-  const fetchConversations =
+    const fetchConversations =
     async () => {
       try {
         const response =
@@ -37,6 +34,9 @@ export default function ConversationSidebar() {
         console.error(error)
       }
     }
+
+    fetchConversations()
+  }, [setConversations])
 
   const createConversation =
     async () => {
@@ -61,7 +61,7 @@ export default function ConversationSidebar() {
 
   return (
     <div className="w-80 border-r p-4 h-full flex flex-col min-h-0 bg-card/20">
-      <button
+      <button disabled={loading}
         onClick={
           createConversation
         }
@@ -75,7 +75,7 @@ export default function ConversationSidebar() {
           (conversation) => {
             const isActive = conversation._id === currentConversationId
             return (
-              <button
+              <button disabled={loading}
                 key={
                   conversation._id
                 }
