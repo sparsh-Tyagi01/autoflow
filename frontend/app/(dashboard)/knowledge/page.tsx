@@ -10,8 +10,8 @@ import {
   AlertCircle,
   Loader2,
   File,
-
 } from 'lucide-react'
+import { useAgentStore } from '@/store/agent-store'
 import { socket } from '@/lib/socket'
 import { api } from '@/lib/axios'
 
@@ -33,6 +33,11 @@ function formatFileSize(bytes: number): string {
 }
 
 export default function KnowledgePage() {
+  const { agents, fetchAgents } = useAgentStore()
+  const [agent, setAgent] = useState('')
+  const [preview, setPreview] = useState<{ name: string; text: string } | null>(
+    null,
+  )
   const [notice, setNotice] = useState('')
   const [uploads, setUploads] = useState<UploadItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -40,16 +45,17 @@ export default function KnowledgePage() {
   const [dragActive, setDragActive] = useState(false)
 
   useEffect(() => {
+    void fetchAgents()
     const fetchUploads = async () => {
-    try {
-      const response = await api.get('/knowledge')
-      setUploads(response.data)
-    } catch (error) {
-      console.error(error)
-    } finally {
-      setLoading(false)
+      try {
+        const response = await api.get('/knowledge')
+        setUploads(response.data)
+      } catch (error) {
+        console.error(error)
+      } finally {
+        setLoading(false)
+      }
     }
-  }
 
     fetchUploads()
     socket.on('knowledge:update', fetchUploads)
@@ -58,29 +64,45 @@ export default function KnowledgePage() {
       socket.off('knowledge:update', fetchUploads)
       socket.off('connect', fetchUploads)
     }
-  }, [])
+  }, [fetchAgents])
 
-  const handleUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return
+  const handleUpload = useCallback(
+    async (files: FileList | null) => {
+      if (!files || files.length === 0) return
 
-    setUploading(true)
+      setUploading(true)
 
-    for (const file of Array.from(files)) {
-      const formData = new FormData()
-      formData.append('file', file)
+      for (const file of Array.from(files)) {
+        const formData = new FormData()
+        formData.append('file', file)
+        if (agent) formData.append('agentId', agent)
 
-      try {
-        const response = await api.post('/knowledge', formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        })
-        setUploads((prev) => [response.data, ...prev])
-      } catch (error) {
-        console.error('Upload failed:', error)
+        try {
+          const response = await api.post('/knowledge', formData, {
+            onUploadProgress: ({ progress }) =>
+              setNotice(
+                file.name +
+                  ' · ' +
+                  Math.round((progress ?? 0) * 100) +
+                  '% uploaded',
+              ),
+          })
+          setNotice('Upload received. Processing ' + file.name)
+          setUploads((prev) =>
+            prev.some((item) => item._id === response.data._id)
+              ? prev
+              : [response.data, ...prev],
+          )
+        } catch (error) {
+          setNotice('Upload failed for ' + file.name)
+          console.error('Upload failed:', error)
+        }
       }
-    }
 
-    setUploading(false)
-  }
+      setUploading(false)
+    },
+    [agent],
+  )
 
   const handleDelete = async (id: string) => {
     try {
@@ -101,12 +123,15 @@ export default function KnowledgePage() {
     }
   }, [])
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setDragActive(false)
-    handleUpload(e.dataTransfer.files)
-  }, [])
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      setDragActive(false)
+      handleUpload(e.dataTransfer.files)
+    },
+    [handleUpload],
+  )
 
   const statusConfig = {
     ready: {
@@ -140,7 +165,36 @@ export default function KnowledgePage() {
           </p>
         </div>
 
-        {/* Upload Zone */}
+        <label className="mb-4 block">
+          Available to
+          <select
+            value={agent}
+            onChange={(e) => setAgent(e.target.value)}
+            className="ml-3 max-w-full rounded-lg border bg-background p-2"
+          >
+            <option value="">All my knowledge-enabled agents</option>
+            {agents
+              .filter((a) => a.ragEnabled)
+              .map((a) => (
+                <option key={a._id} value={a._id}>
+                  {a.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        {preview && (
+          <section className="mb-4 rounded-xl border p-4">
+            <button className="float-right" onClick={() => setPreview(null)}>
+              Close
+            </button>
+            <h2 className="font-semibold">
+              {preview.name} · First 10 excerpts
+            </h2>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap">
+              {preview.text}
+            </pre>
+          </section>
+        )}
         <div
           onDragEnter={handleDrag}
           onDragLeave={handleDrag}
@@ -167,7 +221,9 @@ export default function KnowledgePage() {
             )}
             <div>
               <p className="font-medium">
-                {uploading ? 'Uploading...' : 'Drop files here or click to upload'}
+                {uploading
+                  ? 'Uploading...'
+                  : 'Drop files here or click to upload'}
               </p>
               <p className="text-sm text-muted-foreground mt-1">
                 Supports PDF, DOCX, TXT, and Markdown — up to 50MB each
@@ -228,22 +284,60 @@ export default function KnowledgePage() {
                           upload.status === 'processing' ? 'animate-spin' : ''
                         }`}
                       />
-                      {upload.status === 'ready' && !upload.indexVersion ? 'Re-index required' : status.label}
+                      {upload.status === 'ready' && !upload.indexVersion
+                        ? 'Re-index required'
+                        : status.label}
                     </div>
 
+                    {upload.status === 'ready' && (
+                      <button
+                        onClick={async () => {
+                          try {
+                            const { data } = await api.get<
+                              { text: string; page: number | null }[]
+                            >('/knowledge/' + upload._id + '/preview')
+                            setPreview({
+                              name: upload.originalName,
+                              text:
+                                data
+                                  .map(
+                                    (chunk) =>
+                                      (chunk.page === null
+                                        ? ''
+                                        : 'Page ' + (chunk.page + 1) + '\n') +
+                                      chunk.text,
+                                  )
+                                  .join('\n\n') ||
+                                'Re-index this file to preview it.',
+                            })
+                          } catch {
+                            setNotice('Unable to open preview')
+                          }
+                        }}
+                      >
+                        Preview
+                      </button>
+                    )}
                     <button
                       disabled={upload.status === 'processing'}
                       onClick={async () => {
                         try {
-                          await api.post('/knowledge/' + upload._id + '/reindex')
+                          await api.post(
+                            '/knowledge/' + upload._id + '/reindex',
+                          )
                           const response = await api.get('/knowledge')
                           setUploads(response.data)
                           setNotice('Re-index requested')
                         } catch {
                           setNotice('Could not re-index this document')
                         }
-                      }}>Re-index</button>
-                    <button disabled={upload.status === 'processing'} aria-label="Delete document"
+                      }}
+                    >
+                      Re-index
+                    </button>
+                    <button
+                      disabled={upload.status === 'processing'}
+                      aria-label="Delete document"
                       onClick={() => handleDelete(upload._id)}
                       className="p-2 rounded-lg hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
                     >

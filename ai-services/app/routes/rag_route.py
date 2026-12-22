@@ -49,3 +49,9 @@ def remove(user_id: str, upload_id: str):
 def search(user_id: Annotated[str, Body()], query: Annotated[str, Body()]):
     from app.rag.services.retrieval_service import retrieve_context
     return {"context": retrieve_context(query, user_id)}
+
+
+@router.get("/{user_id}/{upload_id}/preview")
+def preview_document(user_id: str, upload_id: str):
+    from app.rag.services.retrieval_service import preview
+    return preview(user_id, upload_id)

@@ -13,16 +13,14 @@ import { AuthRequest } from '../middleware/auth.middleware'
 
 import { documentIngestionQueue } from '../services/queue.service'
 
-const UPLOAD_DIR = path.join(__dirname, '../../uploads')
+const UPLOAD_DIR =
+  process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads')
 
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true })
 }
 
-export async function uploadFile(
-  req: AuthRequest,
-  res: Response
-) {
+export async function uploadFile(req: AuthRequest, res: Response) {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -30,9 +28,12 @@ export async function uploadFile(
       })
     }
 
-    if (req.body.agentId && (typeof req.body.agentId !== 'string' ||
-      !/^[a-f0-9]{24}$/.test(req.body.agentId) ||
-      !await Agent.exists({ _id: req.body.agentId, userId: req.userId }))) {
+    if (
+      req.body.agentId &&
+      (typeof req.body.agentId !== 'string' ||
+        !/^[a-f0-9]{24}$/.test(req.body.agentId) ||
+        !(await Agent.exists({ _id: req.body.agentId, userId: req.userId })))
+    ) {
       await fs.promises.unlink(req.file.path)
       return res.sendStatus(404)
     }
@@ -48,7 +49,9 @@ export async function uploadFile(
     })
 
     await enqueue(upload.id, upload.path, upload.originalName, req.userId!)
-    console.log(`[HTTP Controller] Enqueued ingestion task for file: ${req.file.originalname}`)
+    console.log(
+      `[HTTP Controller] Enqueued ingestion task for file: ${req.file.originalname}`,
+    )
 
     return res.status(201).json(upload)
   } catch (error) {
@@ -60,19 +63,18 @@ export async function uploadFile(
   }
 }
 
-export async function getUploads(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getUploads(req: AuthRequest, res: Response) {
   try {
     const uploads = await Upload.find({
       userId: req.userId,
     }).sort({ createdAt: -1 })
 
-    return res.json(uploads.map(upload => {
-      const { path: _path, ...metadata } = upload.toObject()
-      return metadata
-    }))
+    return res.json(
+      uploads.map((upload) => {
+        const { path: _path, ...metadata } = upload.toObject()
+        return metadata
+      }),
+    )
   } catch (error) {
     console.error('Knowledge operation failed')
 
@@ -82,10 +84,7 @@ export async function getUploads(
   }
 }
 
-export async function deleteUpload(
-  req: AuthRequest,
-  res: Response
-) {
+export async function deleteUpload(req: AuthRequest, res: Response) {
   try {
     const upload = await Upload.findOne({
       _id: req.params.id,
@@ -99,7 +98,9 @@ export async function deleteUpload(
     }
 
     if (upload.status === 'processing') {
-      return res.status(409).json({ message: 'Wait for processing to finish before deleting' })
+      return res
+        .status(409)
+        .json({ message: 'Wait for processing to finish before deleting' })
     }
     await ai.delete('/rag/' + req.userId + '/' + upload.id)
     await upload.deleteOne()
@@ -119,21 +120,51 @@ export async function deleteUpload(
   }
 }
 
-async function enqueue(uploadId: string, filePath: string, originalName: string, userId: string) {
+async function enqueue(
+  uploadId: string,
+  filePath: string,
+  originalName: string,
+  userId: string,
+) {
   try {
-    await documentIngestionQueue.add('ingest-' + uploadId, { uploadId, filePath, originalName, userId },
-      { removeOnComplete: 100, removeOnFail: 100 })
+    await documentIngestionQueue.add(
+      'ingest-' + uploadId,
+      { uploadId, filePath, originalName, userId },
+      { removeOnComplete: 100, removeOnFail: 100 },
+    )
   } catch (error) {
-    await Upload.updateOne({ _id: uploadId, userId, status: 'processing' }, { status: 'failed' })
+    await Upload.updateOne(
+      { _id: uploadId, userId, status: 'processing' },
+      { status: 'failed' },
+    )
     throw error
   }
 }
 
 export async function reindex(req: AuthRequest, res: Response) {
-  const upload = await Upload.findOneAndUpdate({
-    _id: req.params.id, userId: req.userId, status: { $in: ['ready', 'failed'] },
-  }, { status: 'processing' }, { new: true })
+  const upload = await Upload.findOneAndUpdate(
+    {
+      _id: req.params.id,
+      userId: req.userId,
+      status: { $in: ['ready', 'failed'] },
+    },
+    { status: 'processing' },
+    { new: true },
+  )
   if (!upload) return res.sendStatus(404)
   await enqueue(upload.id, upload.path, upload.originalName, req.userId!)
   res.status(202).json(upload)
+}
+
+export async function preview(req: AuthRequest, res: Response) {
+  const upload = await Upload.findOne({
+    _id: req.params.id,
+    userId: req.userId,
+    status: 'ready',
+  })
+  if (!upload) return res.sendStatus(404)
+  const response = await ai.get(
+    '/rag/' + req.userId + '/' + upload.id + '/preview',
+  )
+  res.json(response.data)
 }

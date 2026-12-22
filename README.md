@@ -6,6 +6,20 @@ AutoFlow runs a Next.js dashboard, an Express gateway with BullMQ workers, and a
 
 Use Node 22+, Python 3.10, MongoDB and Redis. Install dependencies with `npm ci` in both `frontend` and `backend`. From the project root run `python3.10 -m venv .venv` and `.venv/bin/python -m pip install -r ai-services/requirements.txt`.
 
+### One-command local workspace
+
+With dependencies installed and redis-server on your PATH, run the following from the repository root.
+
+```sh
+.venv/bin/python run_local.py
+```
+
+The launcher builds the gateway and starts MongoDB, Redis, FastAPI, Express and Next.js on loopback. It downloads a MongoDB binary on first use. Keep ports 27027, 6389, 8000, 8080 and 3000 free. Open http://localhost:3000/register and use Ctrl+C to stop. Your local accounts, documents, database files and encryption keys persist under `.local/`. Keep this directory private and back it up together. This workspace is independent of the manual setup below.
+
+To try a run without any API credentials, create a workflow, remove the default AI step, add Format text and Approval, save, activate, run and approve. For AI features, connect your own key in Settings → Model providers. Review the last 20 saved agent configurations in the agent editor and save a previous configuration as a new version. Settings → Profile controls in-app updates for this browser.
+
+### Manual setup
+
 Generate three independent values with `openssl rand -hex 32`. Replace the placeholders below. Keep the credential encryption key stable and back it up securely. Losing it requires reconnecting every provider.
 
 In `backend/.env` set

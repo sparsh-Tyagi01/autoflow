@@ -3,6 +3,7 @@ import { api } from '@/lib/axios'
 
 export interface Agent {
   _id: string
+  __v: number
   name: string
   description: string
   systemPrompt: string
@@ -26,7 +27,11 @@ interface AgentStore {
 
   fetchAgents: () => Promise<void>
   createAgent: (data: Partial<Agent>) => Promise<Agent | null>
-  updateAgent: (id: string, data: Partial<Agent>) => Promise<void>
+  updateAgent: (
+    id: string,
+    data: Partial<Agent>,
+    version: number,
+  ) => Promise<void>
   deleteAgent: (id: string) => Promise<void>
   setSelectedAgent: (agent: Agent | null) => void
 }
@@ -61,23 +66,23 @@ export const useAgentStore = create<AgentStore>((set) => ({
     }
   },
 
-  updateAgent: async (id, data) => {
-    try {
-      const response = await api.put(`/agents/${id}`, data)
-      set((state) => ({
-        agents: state.agents.map((a) =>
-          a._id === id ? response.data : a
-        ),
-      }))
-    } catch (error) {
-      console.error('Failed to update agent:', error)
-    }
+  updateAgent: async (id, data, version) => {
+    const response = await api.put(`/agents/${id}`, data, {
+      headers: { 'If-Match': `"${version}"` },
+    })
+    set((state) => ({
+      agents: state.agents.map((a) => (a._id === id ? response.data : a)),
+      selectedAgent:
+        state.selectedAgent?._id === id ? response.data : state.selectedAgent,
+    }))
   },
 
   deleteAgent: async (id) => {
     try {
       await api.delete(`/agents/${id}`)
       set((state) => ({
+        selectedAgent:
+          state.selectedAgent?._id === id ? null : state.selectedAgent,
         agents: state.agents.filter((a) => a._id !== id),
       }))
     } catch (error) {

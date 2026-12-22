@@ -16,7 +16,17 @@ const createAgentSchema = z.object({
   model: modelSchema,
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().min(1).max(32768).optional(),
-  tools: z.array(z.enum(['calculator', 'github', 'rag_search', 'web_search', 'specialists'])).optional(),
+  tools: z
+    .array(
+      z.enum([
+        'calculator',
+        'github',
+        'rag_search',
+        'web_search',
+        'specialists',
+      ]),
+    )
+    .optional(),
   memoryEnabled: z.boolean().optional(),
   ragEnabled: z.boolean().optional(),
   color: z.string().optional(),
@@ -24,10 +34,7 @@ const createAgentSchema = z.object({
 
 const updateAgentSchema = createAgentSchema.partial()
 
-export async function createAgent(
-  req: AuthRequest,
-  res: Response
-) {
+export async function createAgent(req: AuthRequest, res: Response) {
   try {
     const parsed = createAgentSchema.safeParse(req.body)
 
@@ -56,10 +63,7 @@ export async function createAgent(
   }
 }
 
-export async function getAgents(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getAgents(req: AuthRequest, res: Response) {
   try {
     const cacheKey = `user:${req.userId}:agents`
     const cached = await getCache(cacheKey)
@@ -84,10 +88,7 @@ export async function getAgents(
   }
 }
 
-export async function getAgentById(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getAgentById(req: AuthRequest, res: Response) {
   try {
     const cacheKey = `user:${req.userId}:agent:${req.params.id}`
     const cached = await getCache(cacheKey)
@@ -119,10 +120,15 @@ export async function getAgentById(
   }
 }
 
-export async function updateAgent(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getAgentVersions(req: AuthRequest, res: Response) {
+  const agent = await Agent.findOne({ _id: req.params.id, userId: req.userId })
+    .select('revisions')
+    .lean()
+  if (!agent) return res.status(404).json({ message: 'Agent not found' })
+  return res.json((agent.revisions ?? []).reverse())
+}
+
+export async function updateAgent(req: AuthRequest, res: Response) {
   try {
     const parsed = updateAgentSchema.safeParse(req.body)
 
@@ -133,20 +139,34 @@ export async function updateAgent(
       })
     }
 
-    const agent = await Agent.findOneAndUpdate(
-      {
-        _id: req.params.id,
-        userId: req.userId,
-      },
-      parsed.data,
-      { new: true }
-    )
-
-    if (!agent) {
-      return res.status(404).json({
-        message: 'Agent not found',
-      })
+    const owner = { _id: req.params.id, userId: req.userId }
+    const previous = await Agent.findOne(owner)
+      .select([...Object.keys(createAgentSchema.shape), '__v', 'updatedAt'].join(' '))
+      .lean()
+    if (!previous) return res.status(404).json({ message: 'Agent not found' })
+    const expected = req.get('If-Match')
+    if (expected && expected !== `"${previous.__v}"`) {
+      return res
+        .status(412)
+        .json({ message: 'Agent changed. Reload before saving.' })
     }
+    // Snapshot only editable settings. Never copy earlier revisions into a snapshot.
+    const revision = {
+      ...previous,
+    }
+    const agent = await Agent.findOneAndUpdate(
+      { ...owner, __v: previous.__v },
+      {
+        $set: parsed.data,
+        $inc: { __v: 1 },
+        $push: { revisions: { $each: [revision], $slice: -20 } },
+      },
+      { returnDocument: 'after', runValidators: true },
+    )
+    if (!agent)
+      return res
+        .status(409)
+        .json({ message: 'Agent changed. Reload before saving.' })
 
     // Invalidate caches
     await invalidateCache(`user:${req.userId}:agents`)
@@ -162,10 +182,7 @@ export async function updateAgent(
   }
 }
 
-export async function deleteAgent(
-  req: AuthRequest,
-  res: Response
-) {
+export async function deleteAgent(req: AuthRequest, res: Response) {
   try {
     const agent = await Agent.findOneAndDelete({
       _id: req.params.id,

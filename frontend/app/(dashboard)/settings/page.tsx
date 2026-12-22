@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { AlertPreference } from '@/components/workspace-alerts'
 import ProviderSettings from '@/components/provider-settings'
 import { motion } from 'framer-motion'
 import {
@@ -110,6 +111,7 @@ export default function SettingsPage() {
               {activeTab === 'profile' && (
                 <div className="space-y-6">
                   <h2 className="text-xl font-semibold">Profile</h2>
+                  <AlertPreference />
 
                   <div className="flex items-center gap-4 mb-6">
                     <div className="h-16 w-16 rounded-full bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center text-white text-2xl font-bold">

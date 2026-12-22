@@ -1,3 +1,7 @@
+import { z } from 'zod'
+import { ai } from '../services/providers'
+import { withConversation } from '../services/chat'
+import { invalidateCache } from '../database/redis'
 import { Response } from 'express'
 
 import { Conversation } from '../models/conversation.model'
@@ -8,34 +12,23 @@ import { AuthRequest } from '../middleware/auth.middleware'
 
 import crypto from 'crypto'
 
-export async function createConversation(
-  req: AuthRequest,
-  res: Response
-) {
-  const conversation =
-    await Conversation.create({
-      userId: req.userId,
+export async function createConversation(req: AuthRequest, res: Response) {
+  const conversation = await Conversation.create({
+    userId: req.userId,
 
-      threadId:
-        crypto.randomUUID(),
-    })
+    threadId: crypto.randomUUID(),
+  })
 
-  return res.json(
-    conversation
-  )
+  return res.json(conversation)
 }
 
-export async function getConversations(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getConversations(req: AuthRequest, res: Response) {
   try {
-    const conversations =
-      await Conversation.find({
-        userId: req.userId,
-      }).sort({
-        updatedAt: -1,
-      })
+    const conversations = await Conversation.find({
+      userId: req.userId,
+    }).sort({
+      updatedAt: -1,
+    })
 
     return res.json(conversations)
   } catch (error) {
@@ -49,15 +42,18 @@ export async function getConversations(
 
 import { getCache, setCache } from '../database/redis'
 
-export async function getMessages(
-  req: AuthRequest,
-  res: Response
-) {
+export async function getMessages(req: AuthRequest, res: Response) {
   const { conversationId } = req.params
-  if (typeof conversationId !== 'string' || !/^[0-9a-f]{24}$/.test(conversationId)) {
+  if (
+    typeof conversationId !== 'string' ||
+    !/^[0-9a-f]{24}$/.test(conversationId)
+  ) {
     return res.sendStatus(400)
   }
-  const conversation = await Conversation.exists({ _id: conversationId, userId: req.userId })
+  const conversation = await Conversation.exists({
+    _id: conversationId,
+    userId: req.userId,
+  })
   if (!conversation) return res.sendStatus(404)
   const cacheKey = `user:${req.userId}:messages:${conversationId}`
 
@@ -70,7 +66,9 @@ export async function getMessages(
     }
 
     // 2. Fallback to MongoDB
-    console.log(`[Cache Miss] Fetching messages from MongoDB for conversation: ${conversationId}`)
+    console.log(
+      `[Cache Miss] Fetching messages from MongoDB for conversation: ${conversationId}`,
+    )
     const messages = await Message.find({
       conversationId,
     }).sort({
@@ -88,4 +86,31 @@ export async function getMessages(
       message: 'Server error',
     })
   }
+}
+export async function renameConversation(req: AuthRequest, res: Response) {
+  const title = z.string().trim().min(1).max(120).parse(req.body?.title)
+  const updated = await Conversation.findOneAndUpdate(
+    { userId: req.userId, _id: req.params.id },
+    { title },
+    { returnDocument: 'after' },
+  )
+  if (!updated) return res.sendStatus(404)
+  res.json(updated)
+}
+
+export async function deleteConversation(req: AuthRequest, res: Response) {
+  const id = z
+    .string()
+    .regex(/^[a-f0-9]{24}$/)
+    .parse(req.params.id)
+  const userId = req.userId!
+  await withConversation(userId, id, async () => {
+    const owner = { _id: id, userId }
+    if (!(await Conversation.exists(owner))) return res.sendStatus(404)
+    await ai.delete('/agents/memory/' + userId + '/' + id)
+    await Message.deleteMany({ conversationId: id })
+    await invalidateCache('user:' + userId + ':messages:' + id)
+    await Conversation.deleteOne(owner)
+    res.sendStatus(204)
+  })
 }

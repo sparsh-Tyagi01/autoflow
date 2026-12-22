@@ -1,18 +1,37 @@
 # Dependencies
 node_modules/
 .venv/
+venv/
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+pip-wheel-metadata/
+*.egg-info/
 
 # Build outputs
 dist/
+build/
 .next/
 out/
-*.pyc
+*.tsbuildinfo
+next-env.d.ts
 
-# Environment variables
+# Environment variables and private keys
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+
+# Local workspace (databases, encryption keys, logs and uploads)
+/.local/
 
 # IDE
 .idea/
@@ -23,19 +42,37 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+Desktop.ini
 
 # Uploads
 uploads/
 
-# ChromaDB
+# Local databases
 chroma_db/
 qdrant_data/
-agent-checkpoints.sqlite*
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+dump.rdb
+appendonlydir/
 
 # Logs
 *.log
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
 
-# Coverage
+# Tests and coverage
 coverage/
 .nyc_output/
+.coverage
+.coverage.*
+htmlcov/
+test-results/
+playwright-report/

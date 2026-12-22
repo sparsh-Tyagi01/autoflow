@@ -3,6 +3,7 @@ import express from 'express'
 import {
   createAgent,
   getAgents,
+  getAgentVersions,
   getAgentById,
   updateAgent,
   deleteAgent,
@@ -19,6 +20,8 @@ router.post('/', createAgent)
 router.get('/', getAgents)
 
 router.get('/:id', getAgentById)
+
+router.get('/:id/versions', getAgentVersions)
 
 router.put('/:id', updateAgent)
 

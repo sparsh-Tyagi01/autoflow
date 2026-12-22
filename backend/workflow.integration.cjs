@@ -65,7 +65,7 @@ async function test() {
         expected = 200,
         headers = {},
       ) => {
-        const response = await fetch(url + '/workflows' + path, {
+        const response = await fetch(url + (path.startsWith('/agents') ? path : '/workflows' + path), {
           method,
           body: JSON.stringify(body),
           headers: { cookie, 'Content-Type': 'application/json', ...headers },
@@ -83,6 +83,47 @@ async function test() {
     }
     const owner = await account('owner')
     const other = await account('stranger')
+    const agent = await owner('/agents', 'POST', {
+      name: 'First', provider: 'gemini', model: 'fixture',
+    }, 201)
+    const agentPath = '/agents/' + agent._id
+    const precondition = { 'If-Match': '"0"' }
+    const changed = await owner(agentPath, 'PUT', { name: 'Second' }, 200, precondition)
+    assert.equal(changed.__v, 1)
+    assert.equal(changed.revisions, undefined)
+    await owner(agentPath, 'PUT', { name: 'Stale' }, 412, precondition)
+    await other(agentPath + '/versions', 'GET', undefined, 404)
+    const [original] = await owner(agentPath + '/versions')
+    assert.equal(original.name, 'First')
+    const restored = await owner(agentPath, 'PUT', original)
+    assert.equal(restored.name, 'First')
+    assert.equal(restored.__v, 2)
+    assert.equal((await owner(agentPath + '/versions'))[0].revisions, undefined)
+    const { Credential, seal, ai } = require('./dist/services/providers')
+    const { Conversation } = require('./dist/models/conversation.model')
+    const { Message } = require('./dist/models/message.model')
+    const { runChat } = require('./dist/services/chat')
+    const userId = agent.userId
+    const conversation = await Conversation.create({ userId, threadId: crypto.randomUUID() })
+    await Credential.create({
+      userId, provider: 'gemini', model: 'fixture',
+      encrypted: seal(userId, 'gemini', 'fixture'),
+    })
+    const conversationId = conversation.id
+    const originalPost = ai.post
+    try {
+      ai.post = async (_, payload) => {
+        assert.deepEqual(payload.history, [])
+        throw new Error('Synthetic model failure')
+      }
+      for (const retry of [false, true]) {
+        await assert.rejects(runChat(userId, { conversationId, message: 'Hello', retry },
+          new AbortController().signal, () => {}), /Synthetic model failure/)
+      }
+      assert.equal(await Message.countDocuments({ conversationId }), 1)
+    } finally {
+      ai.post = originalPost
+    }
     const nodes = ['trigger', 'transform', 'approval', 'transform'].map(
       (type, i) => ({
         id: String(i),

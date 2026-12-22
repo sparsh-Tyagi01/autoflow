@@ -1,4 +1,5 @@
 import os
+import re
 from functools import lru_cache
 from threading import RLock
 from uuid import uuid5, NAMESPACE_URL
@@ -21,7 +22,11 @@ def store():
 @lru_cache(maxsize=1)
 def encoder():
     from sentence_transformers import SentenceTransformer
-    return SentenceTransformer("BAAI/bge-small-en-v1.5", device="cpu")
+    return SentenceTransformer(os.getenv("AUTOFLOW_BGE_PATH", "BAAI/bge-small-en-v1.5"), device="cpu")
+
+
+def terms(text):
+    return set(re.findall(r"[\w-]{3,}", text.casefold()))
 
 
 def matches(field, value):
@@ -45,7 +50,7 @@ def index_document(documents, user_id, upload_id, agent_id, source):
             points.append(models.PointStruct(
                 id=str(uuid5(NAMESPACE_URL, f"{user_id}/{upload_id}/{index}")),
                 vector=vector.tolist(),
-                payload={"user": user_id, "agent": agent_id, "upload": upload_id,
+                payload={"terms": sorted(terms(doc.page_content)), "index": index, "user": user_id, "agent": agent_id, "upload": upload_id,
                          "source": source, "page": doc.metadata.get("page"), "text": doc.page_content}))
         client = store()
         client.upsert(COLLECTION, points=points, wait=True)
@@ -60,13 +65,39 @@ def retrieve_context(query, user_id, agent_id=None):
     scope = [matches("agent", "shared")]
     if agent_id:
         scope.append(matches("agent", agent_id))
+    access = models.Filter(must=[matches("user", user_id)], should=scope)
+    keywords = sorted(terms(query))[:64]
     with lock:
         vector = encoder().encode(query, normalize_embeddings=True)
-        results = store().query_points(COLLECTION, query=vector.tolist(), limit=4,
-            query_filter=models.Filter(must=[matches("user", user_id)], should=scope))
+        client = store()
+        dense = client.query_points(COLLECTION, query=vector.tolist(), limit=16,
+                                    query_filter=access).points
+        candidates = {point.id: point for point in dense}
+        if keywords:
+            lexical, _ = client.scroll(COLLECTION, limit=64, scroll_filter=models.Filter(
+                must=[access, models.FieldCondition(key="terms", match=models.MatchAny(any=keywords))]))
+            for point in lexical:
+                candidates.setdefault(point.id, point)
+
+    # Exact terms help identifiers and names that are weak semantic matches.
+    scores = {point.id: point.score for point in dense}
+
+    def relevance(point):
+        text = point.payload["text"]
+        overlap = len(terms(text).intersection(keywords)) / max(1, len(keywords))
+        return scores.get(point.id, 0) + 0.5 * overlap + int(query.casefold() in text.casefold())
+
     excerpts = []
-    for hit in results.points:
+    for hit in sorted(candidates.values(), key=relevance, reverse=True)[:4]:
         data = hit.payload
         page = f", p. {data['page'] + 1}" if data["page"] is not None else ""
         excerpts.append(f"{data['text']}\n[Source: {data['source']}{page}]")
     return "\n\n".join(excerpts)
+
+
+def preview(user_id, upload_id):
+    with lock:
+        points, _ = store().scroll(COLLECTION, limit=2000, with_vectors=False,
+            with_payload=["index", "text", "page"],
+            scroll_filter=models.Filter(must=[matches("user", user_id), matches("upload", upload_id)]))
+    return sorted((point.payload for point in points), key=lambda item: item.get("index", 0))[:10]

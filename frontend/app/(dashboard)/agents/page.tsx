@@ -2,18 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import {
-  Bot,
-  Plus,
-  Settings,
-  Trash2,
-  Zap,
-  Brain,
-  X,
-  Check,
-} from 'lucide-react'
+import { Bot, Plus, Settings, Trash2, Zap, Brain, X, Check } from 'lucide-react'
 import { useAgentStore, Agent } from '@/store/agent-store'
 
+import Link from 'next/link'
+import { isAxiosError } from 'axios'
 import { api } from '@/lib/axios'
 import type { Connection } from '@/components/provider-settings'
 
@@ -25,18 +18,42 @@ const TOOLS_LIST = [
 ]
 
 const COLORS = [
-  '#6366f1', '#8b5cf6', '#a855f7', '#d946ef',
-  '#ec4899', '#f43f5e', '#ef4444', '#f97316',
-  '#eab308', '#22c55e', '#14b8a6', '#06b6d4',
+  '#6366f1',
+  '#8b5cf6',
+  '#a855f7',
+  '#d946ef',
+  '#ec4899',
+  '#f43f5e',
+  '#ef4444',
+  '#f97316',
+  '#eab308',
+  '#22c55e',
+  '#14b8a6',
+  '#06b6d4',
   '#3b82f6',
 ]
 
 export default function AgentsPage() {
-  const { agents, loading, fetchAgents, createAgent, updateAgent, deleteAgent } =
-    useAgentStore()
+  const {
+    agents,
+    loading,
+    fetchAgents,
+    createAgent,
+    updateAgent,
+    deleteAgent,
+  } = useAgentStore()
   const [connections, setConnections] = useState<Connection[]>([])
   useEffect(() => {
-    api.get('/providers').then(response => setConnections(response.data.filter((item: Connection) => !['tavily', 'resend'].includes(item.provider)))).catch(() => setConnections([]))
+    api
+      .get('/providers')
+      .then((response) =>
+        setConnections(
+          response.data.filter(
+            (item: Connection) => !['tavily', 'resend'].includes(item.provider),
+          ),
+        ),
+      )
+      .catch(() => setConnections([]))
   }, [])
   const [showCreate, setShowCreate] = useState(false)
   const [editAgent, setEditAgent] = useState<Agent | null>(null)
@@ -45,7 +62,7 @@ export default function AgentsPage() {
     description: '',
     systemPrompt: 'You are a helpful AI assistant.',
     provider: connections[0]?.provider || '',
-      model: connections[0]?.model || '',
+    model: connections[0]?.model || '',
     temperature: 0.7,
     maxTokens: 4096,
     tools: [] as string[],
@@ -59,6 +76,7 @@ export default function AgentsPage() {
   }, [fetchAgents])
 
   const resetForm = () => {
+    setError('')
     setForm({
       name: '',
       description: '',
@@ -74,15 +92,28 @@ export default function AgentsPage() {
     })
   }
 
-  const handleCreate = async () => {
-    if (!form.name.trim()) return
-    await createAgent(form)
-    resetForm()
-    setShowCreate(false)
-  }
+  const [history, setHistory] = useState<Agent[]>([])
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (!editAgent) return
+    const controller = new AbortController()
+    api
+      .get(`/agents/${editAgent._id}/versions`, { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setHistory(data)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setError('Could not load version history.')
+      })
+    return () => controller.abort()
+  }, [editAgent])
 
-  const handleEdit = (agent: Agent) => {
-    setEditAgent(agent)
+  const handleEdit = (agent: Agent, current = agent) => {
+    setError('')
+    if (!editAgent) setHistory([])
+    setEditAgent(current)
     setForm({
       name: agent.name,
       description: agent.description,
@@ -91,7 +122,9 @@ export default function AgentsPage() {
       model: agent.model,
       temperature: agent.temperature,
       maxTokens: agent.maxTokens,
-      tools: agent.tools.filter(name => TOOLS_LIST.some(tool => tool.id === name)),
+      tools: agent.tools.filter((name) =>
+        TOOLS_LIST.some((tool) => tool.id === name),
+      ),
       memoryEnabled: agent.memoryEnabled,
       ragEnabled: agent.ragEnabled,
       color: agent.color,
@@ -100,15 +133,24 @@ export default function AgentsPage() {
   }
 
   const handleSave = async () => {
-    if (editAgent) {
-      await updateAgent(editAgent._id, form)
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      if (editAgent) await updateAgent(editAgent._id, form, editAgent.__v)
+      else if (!(await createAgent(form))) throw new Error()
       setEditAgent(null)
-    } else {
-      await handleCreate()
-      return
+      resetForm()
+      setShowCreate(false)
+    } catch (err) {
+      setError(
+        isAxiosError(err) && [409, 412].includes(err.response?.status ?? 0)
+          ? 'This agent changed elsewhere. Refresh the page before editing again.'
+          : 'Could not save the agent. Check the fields and try again.',
+      )
+    } finally {
+      setSaving(false)
     }
-    resetForm()
-    setShowCreate(false)
   }
 
   const toggleTool = (toolId: string) => {
@@ -178,13 +220,22 @@ export default function AgentsPage() {
                     </div>
                     <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
+                        aria-label={`Edit ${agent.name}`}
                         onClick={() => handleEdit(agent)}
                         className="p-2 rounded-lg hover:bg-muted transition-colors"
                       >
                         <Settings className="h-4 w-4 text-muted-foreground" />
                       </button>
                       <button
-                        onClick={() => deleteAgent(agent._id)}
+                        aria-label={`Delete ${agent.name}`}
+                        onClick={() => {
+                          if (
+                            confirm(
+                              'Delete this agent and its version history?',
+                            )
+                          )
+                            void deleteAgent(agent._id)
+                        }}
                         className="p-2 rounded-lg hover:bg-destructive/10 transition-colors"
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
@@ -264,13 +315,49 @@ export default function AgentsPage() {
                 </div>
 
                 <div className="space-y-5">
+                  {editAgent && history.length > 0 && (
+                    <label className="block text-sm">
+                      Load saved settings
+                      <select
+                        className="block w-full rounded-lg border bg-background p-3"
+                        value=""
+                        onChange={(e) => {
+                          const version = [editAgent, ...history].find(
+                            (item) => String(item.__v) === e.target.value,
+                          )
+                          if (version) handleEdit(version, editAgent)
+                        }}
+                      >
+                        <option value="" disabled>
+                          Choose a version to preview
+                        </option>
+                        {[editAgent, ...history].map((item) => (
+                          <option key={item.__v} value={item.__v}>
+                            Version {item.__v + 1} · {item.name} ·{' '}
+                            {new Date(item.updatedAt).toLocaleString()}
+                          </option>
+                        ))}
+                      </select>
+                      Save changes to apply the loaded settings as a new
+                      version.
+                    </label>
+                  )}
+                  {!connections.length && (
+                    <Link className="underline" href="/settings">
+                      Connect a model in Settings → Model providers
+                    </Link>
+                  )}
                   {/* Name */}
                   <div>
-                    <label className="text-sm font-medium mb-1.5 block">Name</label>
+                    <label className="text-sm font-medium mb-1.5 block">
+                      Name
+                    </label>
                     <input
                       type="text"
                       value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      onChange={(e) =>
+                        setForm({ ...form, name: e.target.value })
+                      }
                       placeholder="e.g., Research Assistant"
                       className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50"
                     />
@@ -278,11 +365,15 @@ export default function AgentsPage() {
 
                   {/* Description */}
                   <div>
-                    <label className="text-sm font-medium mb-1.5 block">Description</label>
+                    <label className="text-sm font-medium mb-1.5 block">
+                      Description
+                    </label>
                     <input
                       type="text"
                       value={form.description}
-                      onChange={(e) => setForm({ ...form, description: e.target.value })}
+                      onChange={(e) =>
+                        setForm({ ...form, description: e.target.value })
+                      }
                       placeholder="What does this agent do?"
                       className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50"
                     />
@@ -290,10 +381,14 @@ export default function AgentsPage() {
 
                   {/* System Prompt */}
                   <div>
-                    <label className="text-sm font-medium mb-1.5 block">System Prompt</label>
+                    <label className="text-sm font-medium mb-1.5 block">
+                      System Prompt
+                    </label>
                     <textarea
                       value={form.systemPrompt}
-                      onChange={(e) => setForm({ ...form, systemPrompt: e.target.value })}
+                      onChange={(e) =>
+                        setForm({ ...form, systemPrompt: e.target.value })
+                      }
                       rows={4}
                       className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-violet-500/50"
                     />
@@ -301,19 +396,41 @@ export default function AgentsPage() {
 
                   {/* Model */}
                   <div>
-                    <label className="text-sm font-medium mb-1.5 block">Model</label>
+                    <label className="text-sm font-medium mb-1.5 block">
+                      Model
+                    </label>
                     <select
-                      value={form.provider}
-                      onChange={e => {
-                        const connection = connections.find(item => item.provider === e.target.value)
+                      value={form.provider + ':' + form.model}
+                      onChange={(e) => {
+                        const connection = connections.find(
+                          (item) =>
+                            item.provider + ':' + item.model === e.target.value,
+                        )
                         if (connection) setForm({ ...form, ...connection })
                       }}
                       className="w-full rounded-lg border bg-background p-3"
                     >
-                      <option disabled value="">Connect a model in Settings</option>
-                      {connections.map(item => <option key={item.provider} value={item.provider}>
-                        {item.provider} · {item.model}
-                      </option>)}
+                      <option disabled value=":">
+                        Connect a model in Settings
+                      </option>
+                      {form.provider &&
+                        !connections.some(
+                          (item) =>
+                            item.provider === form.provider &&
+                            item.model === form.model,
+                        ) && (
+                          <option value={form.provider + ':' + form.model}>
+                            {form.provider} · {form.model} (saved)
+                          </option>
+                        )}
+                      {connections.map((item) => (
+                        <option
+                          key={item.provider}
+                          value={item.provider + ':' + item.model}
+                        >
+                          {item.provider} · {item.model}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -329,15 +446,33 @@ export default function AgentsPage() {
                       step="0.1"
                       value={form.temperature}
                       onChange={(e) =>
-                        setForm({ ...form, temperature: parseFloat(e.target.value) })
+                        setForm({
+                          ...form,
+                          temperature: parseFloat(e.target.value),
+                        })
                       }
                       className="w-full accent-violet-500"
                     />
                   </div>
 
+                  <label className="block text-sm font-medium">
+                    Maximum output tokens
+                    <input
+                      type="number"
+                      min={1}
+                      max={32768}
+                      value={form.maxTokens || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, maxTokens: Number(e.target.value) })
+                      }
+                      className="block w-full rounded-lg border bg-background p-3"
+                    />
+                  </label>
                   {/* Tools */}
                   <div>
-                    <label className="text-sm font-medium mb-2 block">Tools</label>
+                    <label className="text-sm font-medium mb-2 block">
+                      Tools
+                    </label>
                     <div className="grid grid-cols-2 gap-2">
                       {TOOLS_LIST.map((tool) => (
                         <button
@@ -390,7 +525,9 @@ export default function AgentsPage() {
 
                   {/* Color */}
                   <div>
-                    <label className="text-sm font-medium mb-2 block">Color</label>
+                    <label className="text-sm font-medium mb-2 block">
+                      Color
+                    </label>
                     <div className="flex gap-2 flex-wrap">
                       {COLORS.map((c) => (
                         <button
@@ -407,9 +544,17 @@ export default function AgentsPage() {
                     </div>
                   </div>
 
-                  {/* Submit */}
+                  {error && <p role="alert">{error}</p>}
                   <button
-                    disabled={!form.provider || !form.name.trim()} onClick={handleSave}
+                    disabled={
+                      saving ||
+                      !form.provider ||
+                      !form.name.trim() ||
+                      !Number.isInteger(form.maxTokens) ||
+                      form.maxTokens < 1 ||
+                      form.maxTokens > 32768
+                    }
+                    onClick={handleSave}
                     className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium hover:opacity-90 transition-opacity"
                   >
                     {editAgent ? 'Save Changes' : 'Create Agent'}

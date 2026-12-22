@@ -1,7 +1,7 @@
 import express from 'express'
 
 import {
-  createConversation,
+  createConversation, renameConversation, deleteConversation,
   getConversations,
   getMessages,
 } from '../controllers/conversation.controller'
@@ -28,4 +28,6 @@ router.get(
   getMessages
 )
 
+router.patch('/:id',protect,renameConversation)
+router.delete('/:id',protect,deleteConversation)
 export default router

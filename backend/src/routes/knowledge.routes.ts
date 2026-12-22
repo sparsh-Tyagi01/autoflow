@@ -7,7 +7,7 @@ import path from 'path'
 import crypto from 'crypto'
 
 import {
-  uploadFile, reindex,
+  uploadFile, reindex, preview,
   getUploads,
   deleteUpload,
 } from '../controllers/knowledge.controller'
@@ -15,7 +15,7 @@ import {
 import { protect } from '../middleware/auth.middleware'
 
 const storage = multer.diskStorage({
-  destination: path.join(__dirname, '../../uploads'),
+  destination: process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads'),
   filename: (req, file, cb) => {
     const uniqueName = `${crypto.randomUUID()}-${file.originalname}`
     cb(null, uniqueName)
@@ -50,6 +50,7 @@ router.use(protect)
 router.post('/', upload.single('file'), uploadFile)
 
 router.post('/:id/reindex', reindex)
+router.get('/:id/preview',preview)
 router.get('/', getUploads)
 
 router.delete('/:id', deleteUpload)

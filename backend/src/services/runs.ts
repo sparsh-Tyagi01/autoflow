@@ -1,3 +1,4 @@
+import { emitNotification } from '../socket/socket'
 import axios from 'axios'
 import { Analytics } from '../models/analytics.model'
 import { Run } from '../models/run.model'
@@ -163,6 +164,8 @@ export async function executeRun(id: string) {
     { returnDocument: 'after' },
   )
   if (!run) return
+  const notify = (message: string, type: string) =>
+    emitNotification(String(run.userId), { title: 'Workflow', message, type })
   const lease = { _id: id, state: 'running' as const, attempts: run.attempts }
   try {
     const graph = compileGraph(run.definition)
@@ -202,10 +205,11 @@ export async function executeRun(id: string) {
         latencyMs: Date.now() - started,
         metadata: { step: step.type, runId: id },
       }).catch(() => console.warn('Step record failed'))
-      if (waiting) return
+      if (waiting) return notify('A run needs your approval.', 'info')
     }
     const finished = await Run.updateOne(lease, { state: 'succeeded' })
     if (finished.matchedCount) {
+      notify('Run completed.', 'success')
       await Workflow.updateOne(
         { _id: run.workflowId, userId: run.userId },
         {
@@ -218,13 +222,15 @@ export async function executeRun(id: string) {
     }
   } catch {
     const failed = await Run.updateOne(lease, { state: 'failed' })
-    if (failed.matchedCount)
+    if (failed.matchedCount) {
+      notify('Run failed. Review the run history.', 'error')
       await Analytics.create({
         userId: run.userId,
         type: 'workflow',
         success: false,
         metadata: { runId: id },
       }).catch(() => console.warn('Failure record failed'))
+    }
     throw new Error('Workflow step failed')
   }
 }

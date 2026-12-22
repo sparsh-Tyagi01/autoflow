@@ -74,7 +74,8 @@ export default function ChatWindow() {
       setLoading(false)
     }
     socket.on('disconnect', stop)
-    socket.on('chat:token', (data: { token: string }) => {
+    socket.on('chat:token', (data: { conversationId: string; token: string }) => {
+      if (pending.current !== data.conversationId) return
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
         if (lastMsg && lastMsg.role === 'assistant') {
@@ -90,7 +91,8 @@ export default function ChatWindow() {
       })
     })
 
-    socket.on('chat:end', (data: { message: string }) => {
+    socket.on('chat:end', (data: { conversationId: string; message: string }) => {
+      if (pending.current !== data.conversationId) return
       stop()
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
@@ -107,7 +109,8 @@ export default function ChatWindow() {
       })
     })
 
-    socket.on('chat:error', (data: { error: string }) => {
+    socket.on('chat:error', (data: { conversationId?: string; error: string }) => {
+      if (!pending.current || (data.conversationId && data.conversationId !== pending.current)) return
       stop()
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
@@ -115,7 +118,7 @@ export default function ChatWindow() {
           return {
             messages: state.messages.map((msg, idx) =>
               idx === state.messages.length - 1
-                ? { ...msg, content: `Error: ${data.error}` }
+                ? { ...msg, failed: true, content: `Error: ${data.error}` }
                 : msg
             ),
           }
@@ -136,7 +139,7 @@ export default function ChatWindow() {
     }
   }, [currentConversationId, setLoading, setMessages])
 
-  const sendMessage = async (content: string) => {
+  const sendMessage = async (content: string, retry = false) => {
     if (loading || !socket.connected) return
     setLoading(true)
     let activeConversationId = currentConversationId
@@ -166,7 +169,10 @@ export default function ChatWindow() {
     }
 
     pending.current = activeConversationId
-    addMessage(userMessage)
+    useChatStore.setState(state=>({conversations:state.conversations.map(item=>
+      item._id===activeConversationId && item.title==='New Chat' ? {...item,title:content.trim().replace(/\s+/g,' ').slice(0,70)}:item)}))
+    if (retry) setMessages(messages.slice(0, -1))
+    else addMessage(userMessage)
     setLoading(true)
 
     // Append placeholder for assistant response stream
@@ -180,6 +186,7 @@ export default function ChatWindow() {
 
     // Emit chat message over WebSocket
     socket.emit('chat:message', {
+      retry,
       message: content,
       conversationId: activeConversationId,
       agentId: selectedAgent?._id,
@@ -313,6 +320,8 @@ export default function ChatWindow() {
       </div>
 
       <div className="mt-4">
+        {!loading && messages.at(-1)?.failed && messages.at(-2)?.role === 'user' &&
+          <button disabled={!connected} onClick={() => sendMessage(messages[messages.length - 2].content, true)}>Retry message</button>}
         {loading && <button onClick={() => socket.emit('chat:cancel')}>Stop generation</button>}
         {connected ? <ChatInput onSend={sendMessage} loading={loading} /> :
           <button onClick={() => socket.connect()}>Chat disconnected · Reconnect</button>}

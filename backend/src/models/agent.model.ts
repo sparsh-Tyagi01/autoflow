@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 
 const agentSchema = new mongoose.Schema(
   {
+    revisions: { type: [mongoose.Schema.Types.Mixed], select: false, default: [] },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

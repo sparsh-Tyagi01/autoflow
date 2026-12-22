@@ -41,3 +41,24 @@ async def run(request: AgentRequest):
         return await asyncio.wait_for(collect(), 115)
     except Exception:
         raise HTTPException(502, "Generation failed") from None
+
+
+@router.delete("/memory/{user_id}/{conversation_id}")
+async def erase_memory(user_id: str, conversation_id: str):
+    import os
+    import re
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+    if not all(re.fullmatch("[a-f0-9]{24}", value) for value in (user_id, conversation_id)):
+        raise HTTPException(400, "Invalid identifier")
+    path = os.getenv("CHECKPOINT_PATH", "agent-checkpoints.sqlite")
+    async with AsyncSqliteSaver.from_conn_string(path) as saver:
+        await saver.setup()
+        async with saver.conn.execute(
+            "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id LIKE ?",
+            (f"{user_id}/{conversation_id}/%",)
+        ) as cursor:
+            threads = await cursor.fetchall()
+        for (thread,) in threads:
+            await saver.adelete_thread(thread)
+    return {"deleted": True}

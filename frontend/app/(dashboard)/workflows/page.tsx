@@ -370,6 +370,8 @@ function Editor({ flow, close }: { flow: Flow | null; close: () => void }) {
                           edge.target !== selected && edge.source !== selected,
                       ),
                     )
+                    select(edges.find(edge=>edge.target===selected)?.source ??
+                      nodes.find(item=>item.data.kind==='trigger')?.id ?? '')
                     setNodes((current) =>
                       current.filter((item) => item.id !== selected),
                     )

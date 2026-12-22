@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/lib/axios'
 import { useAuthStore } from '@/store/auth-store'
 import Link from 'next/link'
+import { WorkspaceAlerts } from '@/components/workspace-alerts'
 import Sidebar from '@/components/layout/sidebar'
 
 export default function DashboardLayout({
@@ -30,6 +31,7 @@ export default function DashboardLayout({
   return (
     <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
       <Sidebar />
+      <WorkspaceAlerts />
       <nav aria-label="Workspace" className="flex gap-4 overflow-x-auto border-b p-3 text-sm capitalize md:hidden">
         {['chat','agents','knowledge','workflows','analytics','settings'].map(route=>
           <Link key={route} href={'/'+route}>{route}</Link>)}

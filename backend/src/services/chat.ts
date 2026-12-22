@@ -4,7 +4,8 @@ import { Conversation } from '../models/conversation.model'
 import { Message } from '../models/message.model'
 import { Agent } from '../models/agent.model'
 import { Analytics } from '../models/analytics.model'
-import { invalidateCache } from '../database/redis'
+import { randomUUID } from 'node:crypto'
+import { invalidateCache, requireRedis } from '../database/redis'
 import { ai, resolveProvider, Credential, unseal } from './providers'
 
 const id = z.string().regex(/^[0-9a-f]{24}$/)
@@ -12,9 +13,43 @@ export const chatInput = z.strictObject({
   conversationId: id,
   message: z.string().trim().min(1).max(32000),
   agentId: id.optional(),
+  retry: z.boolean().optional(),
 })
 
-export async function runChat(
+export async function withConversation<T>(
+  userId: string,
+  conversationId: string,
+  work: () => Promise<T>,
+) {
+  const redis = requireRedis()
+  const key = 'active:' + userId + ':' + conversationId
+  const token = randomUUID()
+  if (!(await redis.set(key, token, { NX: true, EX: 150 })))
+    throw new Error('Conversation busy')
+  try {
+    return await work()
+  } finally {
+    await redis
+      .eval(
+        "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end return 0",
+        { keys: [key], arguments: [token] },
+      )
+      .catch(() => console.warn('Conversation lease will expire'))
+  }
+}
+
+export function runChat(
+  userId: string,
+  data: z.infer<typeof chatInput>,
+  signal: AbortSignal,
+  emit: (token: string) => void,
+) {
+  return withConversation(userId, data.conversationId, () =>
+    generate(userId, data, signal, emit),
+  )
+}
+
+async function generate(
   userId: string,
   data: z.infer<typeof chatInput>,
   signal: AbortSignal,
@@ -42,14 +77,14 @@ export async function runChat(
     searchKey = unseal(userId, 'tavily', search.encrypted)
   }
   const history =
-    agent?.memoryEnabled === false
+    agent?.memoryEnabled === false && !data.retry
       ? []
       : await Message.find({
           conversationId,
           role: { $in: ['user', 'assistant'] },
         })
           .sort({ createdAt: -1 })
-          .limit(20)
+          .limit(agent?.memoryEnabled === false ? 1 : 20)
           .select('role content -_id')
           .lean()
   const cache = 'user:' + userId + ':messages:' + conversationId
@@ -59,7 +94,16 @@ export async function runChat(
   let saved = false
   let tokensUsed
   try {
-    await Message.create({ conversationId, role: 'user', content: message })
+    await Conversation.updateOne(
+      { _id: conversationId, userId, title: 'New Chat' },
+      { title: message.replace(/\s+/g, ' ').slice(0, 70) },
+    )
+    // A provider failure can occur before or after the prompt was persisted.
+    if (data.retry && history[0]?.role === 'user' && history[0].content === message) {
+      history.shift()
+    } else {
+      await Message.create({ conversationId, role: 'user', content: message })
+    }
     await invalidateCache(cache)
     const response = await ai.post(
       '/agents/stream',
@@ -70,7 +114,7 @@ export async function runChat(
         search_key: searchKey,
         user_id: userId,
         message,
-        history: history.reverse(),
+        history: agent?.memoryEnabled === false ? [] : history.reverse(),
         system_prompt: agent?.systemPrompt,
         temperature: agent?.temperature,
         max_tokens: agent?.maxTokens,

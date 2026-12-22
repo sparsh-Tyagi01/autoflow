@@ -17,7 +17,7 @@ import {
 
 import { initSocket } from './socket/socket'
 
-const PORT = process.env.PORT || 5000
+const PORT = Number(process.env.PORT || 8080)
 
 async function startServer() {
   for (const name of ['JWT_SECRET', 'AI_SERVICE_SECRET']) {
@@ -52,7 +52,7 @@ async function startServer() {
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
 
-  server.listen(PORT, () => {
+  server.listen(PORT, process.env.HOST || '127.0.0.1', () => {
     console.log(`Server running on port ${PORT}`)
   })
 }
