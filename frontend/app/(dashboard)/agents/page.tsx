@@ -57,6 +57,19 @@ export default function AgentsPage() {
   }, [])
   const [showCreate, setShowCreate] = useState(false)
   const [editAgent, setEditAgent] = useState<Agent | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<Agent | null>(null)
+  useEffect(() => {
+    if (!showCreate && !pendingDelete) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowCreate(false)
+        setEditAgent(null)
+        setPendingDelete(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showCreate, pendingDelete])
   const [form, setForm] = useState({
     name: '',
     description: '',
@@ -218,7 +231,7 @@ export default function AgentsPage() {
                     >
                       <Bot className="h-6 w-6" />
                     </div>
-                    <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
                       <button
                         aria-label={`Edit ${agent.name}`}
                         onClick={() => handleEdit(agent)}
@@ -228,14 +241,7 @@ export default function AgentsPage() {
                       </button>
                       <button
                         aria-label={`Delete ${agent.name}`}
-                        onClick={() => {
-                          if (
-                            confirm(
-                              'Delete this agent and its version history?',
-                            )
-                          )
-                            void deleteAgent(agent._id)
-                        }}
+                        onClick={() => setPendingDelete(agent)}
                         className="p-2 rounded-lg hover:bg-destructive/10 transition-colors"
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
@@ -293,6 +299,9 @@ export default function AgentsPage() {
               }}
             >
               <motion.div
+                role="dialog"
+                aria-modal="true"
+                aria-label={editAgent ? 'Edit Agent' : 'Create Agent'}
                 initial={{ scale: 0.95, y: 20 }}
                 animate={{ scale: 1, y: 0 }}
                 exit={{ scale: 0.95, y: 20 }}
@@ -304,6 +313,7 @@ export default function AgentsPage() {
                     {editAgent ? 'Edit Agent' : 'Create Agent'}
                   </h2>
                   <button
+                    aria-label="Close modal"
                     onClick={() => {
                       setShowCreate(false)
                       setEditAgent(null)
@@ -532,6 +542,8 @@ export default function AgentsPage() {
                       {COLORS.map((c) => (
                         <button
                           key={c}
+                          type="button"
+                          aria-label={`Select color ${c}`}
                           onClick={() => setForm({ ...form, color: c })}
                           className={`h-8 w-8 rounded-full transition-all ${
                             form.color === c
@@ -564,6 +576,45 @@ export default function AgentsPage() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {pendingDelete && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Delete agent"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            onClick={() => setPendingDelete(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm space-y-4 rounded-xl border bg-card p-6 shadow-xl"
+            >
+              <h2 className="text-lg font-semibold">Delete agent?</h2>
+              <p className="text-sm text-muted-foreground">
+                This will permanently delete <strong>{pendingDelete.name}</strong> and its version history.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDelete(null)}
+                  className="rounded-lg border px-4 py-2 text-sm hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await deleteAgent(pendingDelete._id)
+                    setPendingDelete(null)
+                  }}
+                  className="rounded-lg bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

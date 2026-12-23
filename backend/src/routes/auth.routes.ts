@@ -4,6 +4,7 @@ import {
   register,
   login,
   logout,
+  logoutAllSessions,
   getMe, updateProfile, changePassword,
 } from '../controllers/auth.controller'
 
@@ -16,6 +17,8 @@ router.post('/register', register)
 router.post('/login', login)
 
 router.post('/logout', logout)
+
+router.post('/logout-all', protect, logoutAllSessions)
 
 router.get('/me', protect, getMe)
 

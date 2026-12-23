@@ -72,8 +72,6 @@ export default function Sidebar() {
   useEffect(() => {
     if (user && user.id) {
       socket.connect()
-
-      console.log('Socket connected & joined user room:', user.id)
     } else {
       socket.disconnect()
     }
@@ -159,6 +157,7 @@ export default function Sidebar() {
               </div>
             </div>
             <button
+              aria-label="Log out"
               onClick={handleLogout}
               className="text-muted-foreground hover:text-foreground transition-colors shrink-0"
             >

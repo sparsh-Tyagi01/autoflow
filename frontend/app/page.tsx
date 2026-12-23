@@ -33,13 +33,13 @@ const features = [
   },
   {
     icon: Shield,
-    title: 'Enterprise Security',
-    description: 'JWT auth, RBAC, rate limiting, encrypted secrets, and audit logging.',
+    title: 'Security & Approvals',
+    description: 'HTTP-only JWT auth, Redis revocation, rate limiting, encrypted API keys, and human approval gates.',
   },
   {
     icon: BarChart3,
-    title: 'AI Analytics',
-    description: 'Token usage, cost tracking, agent performance metrics, and ROI insights.',
+    title: 'Usage Analytics',
+    description: 'Track conversations, agents, token usage, latency, tool calls, and activity history.',
   },
   {
     icon: MessageSquare,

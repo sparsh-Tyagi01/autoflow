@@ -164,7 +164,7 @@ export async function updateWorkflow(req: AuthRequest, res: Response) {
       userId: req.userId,
     }).lean()
     if (!previous) return res.sendStatus(404)
-    const expected = req.get('If-Match')
+    const expected = req.get('If-Match')?.replace(/^"|"$/g, '')
     if (expected && expected !== String(previous.__v))
       return res.sendStatus(409)
     if (parsed.data.status !== 'paused') {

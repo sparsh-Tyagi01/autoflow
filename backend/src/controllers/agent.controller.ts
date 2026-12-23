@@ -144,8 +144,8 @@ export async function updateAgent(req: AuthRequest, res: Response) {
       .select([...Object.keys(createAgentSchema.shape), '__v', 'updatedAt'].join(' '))
       .lean()
     if (!previous) return res.status(404).json({ message: 'Agent not found' })
-    const expected = req.get('If-Match')
-    if (expected && expected !== `"${previous.__v}"`) {
+    const expected = req.get('If-Match')?.replace(/^"|"$/g, '')
+    if (expected && expected !== String(previous.__v)) {
       return res
         .status(412)
         .json({ message: 'Agent changed. Reload before saving.' })

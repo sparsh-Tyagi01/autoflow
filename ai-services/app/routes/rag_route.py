@@ -61,10 +61,13 @@ def remove(user_id: str, upload_id: str):
 
 
 @router.post("/search")
-def search(user_id: Annotated[str, Body(pattern=ID_RE)],
-           query: Annotated[str, Body(min_length=1, max_length=2000)]):
+def search(
+    user_id: Annotated[str, Body(pattern=ID_RE)],
+    query: Annotated[str, Body(min_length=1, max_length=2000)],
+    agent_id: Annotated[str | None, Body(pattern=ID_RE)] = None,
+):
     from app.rag.services.retrieval_service import retrieve_context
-    return {"context": retrieve_context(query, user_id)}
+    return {"context": retrieve_context(query, user_id, agent_id)}
 
 
 @router.get("/{user_id}/{upload_id}/preview")

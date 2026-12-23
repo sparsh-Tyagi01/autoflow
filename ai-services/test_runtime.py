@@ -65,3 +65,35 @@ class RuntimeTests(unittest.TestCase):
         retrieval.delete_document("owner", "bill")
         retrieval.delete_document("owner", "file")
         self.assertEqual(retrieval.retrieve_context("query", "owner", "agent"), "")
+
+    @patch.dict(os.environ, {"AI_SERVICE_SECRET": "x" * 32, "QDRANT_PATH": ":memory:"})
+    @patch.object(retrieval, "encoder", return_value=Encoder())
+    def test_health_and_rag_validation(self, _encoder):
+        retrieval.store.cache_clear()
+        self.addCleanup(retrieval.store.cache_clear)
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/health").status_code, 200)
+            self.assertEqual(client.get("/").status_code, 401)
+            client.headers["Authorization"] = "Bearer " + "x" * 32
+            self.assertEqual(client.get("/").status_code, 200)
+            self.assertEqual(client.delete("/rag/bad/bad").status_code, 400)
+            self.assertEqual(client.get("/rag/bad/bad/preview").status_code, 400)
+            self.assertEqual(client.post("/rag/search", json={"user_id": "bad", "query": "hi"}).status_code, 422)
+            bad_upload = client.post(
+                "/rag/upload",
+                files={"file": ("malware.exe", b"abc", "application/octet-stream")},
+                data={"user_id": "a" * 24, "upload_id": "b" * 24},
+            )
+            self.assertEqual(bad_upload.status_code, 422)
+            empty_upload = client.post(
+                "/rag/upload",
+                files={"file": ("empty.txt", b"", "text/plain")},
+                data={"user_id": "a" * 24, "upload_id": "b" * 24},
+            )
+            self.assertEqual(empty_upload.status_code, 422)
+            ok = client.post(
+                "/rag/search",
+                json={"user_id": "a" * 24, "query": "invoice"},
+            )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json(), {"context": ""})

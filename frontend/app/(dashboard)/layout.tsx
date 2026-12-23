@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { api } from '@/lib/axios'
 import { useAuthStore } from '@/store/auth-store'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { WorkspaceAlerts } from '@/components/workspace-alerts'
 import Sidebar from '@/components/layout/sidebar'
 
@@ -12,6 +13,7 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode
 }) {
+  const pathname = usePathname()
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -50,8 +52,18 @@ export default function DashboardLayout({
       <Sidebar />
       <WorkspaceAlerts />
       <nav aria-label="Workspace" className="flex gap-4 overflow-x-auto border-b p-3 text-sm capitalize md:hidden">
-        {['chat','agents','knowledge','workflows','analytics','settings'].map(route=>
-          <Link key={route} href={'/'+route}>{route}</Link>)}
+        {['chat','agents','knowledge','workflows','analytics','settings'].map(route => {
+          const active = pathname === '/' + route || pathname?.startsWith('/' + route + '/')
+          return (
+            <Link
+              key={route}
+              href={'/' + route}
+              className={active ? 'font-semibold text-primary underline underline-offset-4' : 'text-muted-foreground'}
+            >
+              {route}
+            </Link>
+          )
+        })}
         <button
           onClick={async () => {
             try {

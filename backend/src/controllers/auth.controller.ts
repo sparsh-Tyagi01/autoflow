@@ -220,3 +220,15 @@ export async function changePassword(req: AuthRequest, res: Response) {
   setTokenCookie(res, generateToken(user.id, updated.sessionVersion))
   return res.sendStatus(204)
 }
+
+export async function logoutAllSessions(req: AuthRequest, res: Response) {
+  const user = await User.findByIdAndUpdate(
+    req.userId,
+    { $inc: { sessionVersion: 1 } },
+    { returnDocument: 'after' },
+  )
+  if (!user) return res.sendStatus(404)
+  disconnectUser(user.id)
+  setTokenCookie(res, generateToken(user.id, user.sessionVersion))
+  return res.json({ message: 'All other sessions revoked' })
+}

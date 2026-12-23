@@ -38,6 +38,20 @@ export default function SettingsPage() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [passwordSaved, setPasswordSaved] = useState(false)
+  const [sessionsNotice, setSessionsNotice] = useState('')
+  async function revokeOtherSessions() {
+    setError('')
+    setSessionsNotice('')
+    setSaving(true)
+    try {
+      await api.post('/auth/logout-all')
+      setSessionsNotice('All other sessions have been signed out.')
+    } catch {
+      setError('Could not revoke other sessions. Please retry.')
+    } finally {
+      setSaving(false)
+    }
+  }
   async function save() {
     if (saving) return
     setError('')
@@ -255,14 +269,28 @@ export default function SettingsPage() {
 
                   <div className="pt-6 border-t border-border/50">
                     <h3 className="font-medium mb-2">Sessions</h3>
-                    <p className="text-sm text-muted-foreground mb-4">Manage your active sessions</p>
-                    <div className="rounded-xl border border-border bg-muted/30 p-4 flex items-center justify-between">
+                    <p className="text-sm text-muted-foreground mb-4">
+                      Revoke all other signed-in browsers and devices. Your current session will stay active.
+                    </p>
+                    <div className="rounded-xl border border-border bg-muted/30 p-4 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-sm font-medium">Current Session</p>
                         <p className="text-xs text-muted-foreground">Active now</p>
                       </div>
-                      <div className="h-2 w-2 rounded-full bg-emerald-500" />
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={revokeOtherSessions}
+                        className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+                      >
+                        Sign out other sessions
+                      </button>
                     </div>
+                    {sessionsNotice && (
+                      <p role="status" className="mt-2 text-xs text-emerald-600 dark:text-emerald-400">
+                        {sessionsNotice}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

@@ -50,8 +50,8 @@ export default function KnowledgePage() {
       try {
         const response = await api.get('/knowledge')
         setUploads(response.data)
-      } catch (error) {
-        console.error(error)
+      } catch {
+        setNotice('Unable to load documents. Please refresh and try again.')
       } finally {
         setLoading(false)
       }
@@ -108,8 +108,9 @@ export default function KnowledgePage() {
     try {
       await api.delete(`/knowledge/${id}`)
       setUploads((prev) => prev.filter((u) => u._id !== id))
-    } catch (error) {
-      console.error(error)
+      setNotice('Document deleted.')
+    } catch {
+      setNotice('Could not delete this document. Wait for processing to finish and retry.')
     }
   }
 
@@ -207,6 +208,7 @@ export default function KnowledgePage() {
           }`}
         >
           <input
+            aria-label="Upload knowledge documents"
             type="file"
             multiple
             accept=".pdf,.docx,.txt,.md"
@@ -232,7 +234,11 @@ export default function KnowledgePage() {
           </div>
         </div>
 
-        <p role="status">{notice}</p>
+        {notice && (
+          <p role="status" className="mb-4 rounded-lg border bg-card px-3 py-2 text-sm">
+            {notice}
+          </p>
+        )}
         {loading ? (
           <div className="flex items-center justify-center h-40">
             <div className="h-8 w-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
@@ -339,7 +345,7 @@ export default function KnowledgePage() {
                       disabled={upload.status === 'processing'}
                       aria-label="Delete document"
                       onClick={() => handleDelete(upload._id)}
-                      className="p-2 rounded-lg hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
+                      className="p-2 rounded-lg hover:bg-destructive/10 transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </button>

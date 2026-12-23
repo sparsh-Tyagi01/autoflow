@@ -23,6 +23,7 @@ export interface Agent {
 interface AgentStore {
   agents: Agent[]
   loading: boolean
+  error: string | null
   selectedAgent: Agent | null
 
   fetchAgents: () => Promise<void>
@@ -32,36 +33,38 @@ interface AgentStore {
     data: Partial<Agent>,
     version: number,
   ) => Promise<void>
-  deleteAgent: (id: string) => Promise<void>
+  deleteAgent: (id: string) => Promise<boolean>
   setSelectedAgent: (agent: Agent | null) => void
 }
 
 export const useAgentStore = create<AgentStore>((set) => ({
   agents: [],
   loading: false,
+  error: null,
   selectedAgent: null,
 
   fetchAgents: async () => {
-    set({ loading: true })
+    set({ loading: true, error: null })
     try {
       const response = await api.get('/agents')
       set({ agents: response.data })
-    } catch (error) {
-      console.error('Failed to fetch agents:', error)
+    } catch {
+      set({ error: 'Failed to load agents.' })
     } finally {
       set({ loading: false })
     }
   },
 
   createAgent: async (data) => {
+    set({ error: null })
     try {
       const response = await api.post('/agents', data)
       set((state) => ({
         agents: [response.data, ...state.agents],
       }))
       return response.data
-    } catch (error) {
-      console.error('Failed to create agent:', error)
+    } catch {
+      set({ error: 'Failed to create agent.' })
       return null
     }
   },
@@ -78,6 +81,7 @@ export const useAgentStore = create<AgentStore>((set) => ({
   },
 
   deleteAgent: async (id) => {
+    set({ error: null })
     try {
       await api.delete(`/agents/${id}`)
       set((state) => ({
@@ -85,8 +89,10 @@ export const useAgentStore = create<AgentStore>((set) => ({
           state.selectedAgent?._id === id ? null : state.selectedAgent,
         agents: state.agents.filter((a) => a._id !== id),
       }))
-    } catch (error) {
-      console.error('Failed to delete agent:', error)
+      return true
+    } catch {
+      set({ error: 'Failed to delete agent.' })
+      return false
     }
   },
 

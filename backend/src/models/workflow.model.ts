@@ -5,7 +5,7 @@ const nodeSchema = new mongoose.Schema(
     id: { type: String, required: true },
     type: {
       type: String,
-      enum: ['trigger', 'ai', 'condition', 'action', 'delay', 'approval', 'api', 'email', 'transform', 'knowledge', 'github'],
+      enum: ['trigger', 'ai', 'condition', 'delay', 'approval', 'api', 'email', 'transform', 'knowledge', 'github'],
       required: true,
     },
     label: { type: String, required: true },
@@ -59,7 +59,7 @@ const workflowSchema = new mongoose.Schema(
     trigger: {
       type: {
         type: String,
-        enum: ['manual', 'schedule', 'webhook', 'event'],
+        enum: ['manual', 'schedule', 'webhook'],
         default: 'manual',
       },
       config: { type: mongoose.Schema.Types.Mixed, default: {} },
