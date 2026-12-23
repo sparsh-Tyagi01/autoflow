@@ -1,9 +1,8 @@
 import { io } from 'socket.io-client'
 
-export const socket = io(
-  process.env.NEXT_PUBLIC_SOCKET_URL!,
-  {
-    autoConnect: false,
-    withCredentials: true,
-  }
-)
+const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:8080'
+
+export const socket = io(socketUrl, {
+  autoConnect: false,
+  withCredentials: true,
+})

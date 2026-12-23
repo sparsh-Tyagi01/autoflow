@@ -1,6 +1,6 @@
 import { Response } from 'express'
 
-import { z } from 'zod/v4'
+import { z } from 'zod'
 
 import { Workflow } from '../models/workflow.model'
 

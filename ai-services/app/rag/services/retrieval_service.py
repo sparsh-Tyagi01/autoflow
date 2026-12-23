@@ -8,6 +8,7 @@ from qdrant_client import QdrantClient, models
 
 COLLECTION = "autoflow_bge_v15"
 lock = RLock()
+encoder_lock = RLock()
 
 
 @lru_cache(maxsize=1)
@@ -42,16 +43,17 @@ def delete_document(user_id, upload_id):
 def index_document(documents, user_id, upload_id, agent_id, source):
     if not documents or len(documents) > 2000:
         raise ValueError("Empty or oversized document")
-    with lock:
-        texts = [doc.page_content for doc in documents]
+    texts = [doc.page_content for doc in documents]
+    with encoder_lock:
         vectors = encoder().encode(texts, normalize_embeddings=True)
-        points = []
-        for index, (doc, vector) in enumerate(zip(documents, vectors, strict=True)):
-            points.append(models.PointStruct(
-                id=str(uuid5(NAMESPACE_URL, f"{user_id}/{upload_id}/{index}")),
-                vector=vector.tolist(),
-                payload={"terms": sorted(terms(doc.page_content)), "index": index, "user": user_id, "agent": agent_id, "upload": upload_id,
-                         "source": source, "page": doc.metadata.get("page"), "text": doc.page_content}))
+    points = []
+    for index, (doc, vector) in enumerate(zip(documents, vectors, strict=True)):
+        points.append(models.PointStruct(
+            id=str(uuid5(NAMESPACE_URL, f"{user_id}/{upload_id}/{index}")),
+            vector=vector.tolist(),
+            payload={"terms": sorted(terms(doc.page_content)), "index": index, "user": user_id, "agent": agent_id, "upload": upload_id,
+                     "source": source, "page": doc.metadata.get("page"), "text": doc.page_content}))
+    with lock:
         client = store()
         client.upsert(COLLECTION, points=points, wait=True)
         client.delete(COLLECTION, models.Filter(
@@ -67,8 +69,9 @@ def retrieve_context(query, user_id, agent_id=None):
         scope.append(matches("agent", agent_id))
     access = models.Filter(must=[matches("user", user_id)], should=scope)
     keywords = sorted(terms(query))[:64]
-    with lock:
+    with encoder_lock:
         vector = encoder().encode(query, normalize_embeddings=True)
+    with lock:
         client = store()
         dense = client.query_points(COLLECTION, query=vector.tolist(), limit=16,
                                     query_filter=access).points

@@ -26,13 +26,18 @@ services:
       - ./backend/.env
     environment:
       - PORT=8080
-      - MONGO_URI=mongodb://mongodb:27017/autoflow
+      - HOST=0.0.0.0
       - CLIENT_URL=http://localhost:3000
-      - AI_SERVICE_URL=http://ai-services:8000
+      - MONGO_URI=mongodb://mongodb:27017/autoflow
       - REDIS_URL=redis://redis:6379
+      - AI_SERVICE_URL=http://ai-services:8000
+      - UPLOAD_DIR=/app/uploads
+    volumes:
+      - upload_data:/app/uploads
     depends_on:
       - mongodb
       - redis
+      - ai-services
     restart: unless-stopped
 
   ai-services:
@@ -42,28 +47,30 @@ services:
     container_name: autoflow-ai
     ports:
       - '8000:8000'
-    environment:
-      - MONGO_URI=mongodb://mongodb:27017/autoflow
-      - CLIENT_URL=http://localhost:3000
     env_file:
       - ./ai-services/.env
-    depends_on:
-      - mongodb
+    environment:
+      - QDRANT_PATH=/data/qdrant
+      - CHECKPOINT_PATH=/data/checkpoints.sqlite
+    volumes:
+      - ai_data:/data
     restart: unless-stopped
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8080/api
+        NEXT_PUBLIC_SOCKET_URL: http://localhost:8080
     container_name: autoflow-frontend
     ports:
       - '3000:3000'
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8080/api
-      - NEXT_PUBLIC_SOCKET_URL=http://localhost:8080
     depends_on:
       - backend
     restart: unless-stopped
 
 volumes:
   mongo_data:
+  upload_data:
+  ai_data:

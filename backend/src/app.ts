@@ -55,6 +55,9 @@ app.get('/', (req, res) => {
 
 const handleError: express.ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) return next(error)
+  if (error.status === 415) {
+    return res.status(415).json({ message: 'File type not supported' })
+  }
   const invalid = error instanceof ZodError || error.name === 'CastError' ||
     error.name === 'MulterError' || error.status === 400
   res.status(invalid ? 400 : 500).json({ message: invalid ? 'Invalid request' : 'Request failed' })

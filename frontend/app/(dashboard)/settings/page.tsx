@@ -36,13 +36,22 @@ export default function SettingsPage() {
   })
 
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [passwordSaved, setPasswordSaved] = useState(false)
   async function save() {
+    if (saving) return
     setError('')
+    setSaving(true)
     try {
       if (activeTab === 'security') {
-        if (passwords.newPassword !== passwords.confirm) return setError('Passwords do not match')
+        if (passwords.newPassword !== passwords.confirm) {
+          setError('Passwords do not match')
+          return
+        }
         await api.put('/auth/password', { current: passwords.current, newPassword: passwords.newPassword })
-        window.location.reload()
+        setPasswords({ current: '', newPassword: '', confirm: '' })
+        setPasswordSaved(true)
+        setTimeout(() => setPasswordSaved(false), 3000)
         return
       }
       const response = await api.put('/auth/profile', { name: profile.name })
@@ -51,6 +60,8 @@ export default function SettingsPage() {
       setTimeout(() => setSaved(false), 2000)
     } catch {
       setError('Update failed. Check your details and retry. Passwords require at least 12 characters.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -85,7 +96,10 @@ export default function SettingsPage() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    setActiveTab(tab.id)
+                    setError('')
+                  }}
                   className={`lg:w-full flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-all ${
                     activeTab === tab.id
                       ? 'bg-gradient-to-r from-violet-500/10 to-cyan-500/10 text-foreground border border-violet-500/20'
@@ -125,8 +139,9 @@ export default function SettingsPage() {
 
                   <div className="space-y-4">
                     <div>
-                      <label className="text-sm font-medium mb-1.5 block">Name</label>
+                      <label htmlFor="profile-name" className="text-sm font-medium mb-1.5 block">Name</label>
                       <input
+                        id="profile-name"
                         type="text"
                         value={profile.name}
                         onChange={(e) => setProfile({ ...profile, name: e.target.value })}
@@ -134,8 +149,9 @@ export default function SettingsPage() {
                       />
                     </div>
                     <div>
-                      <label className="text-sm font-medium mb-1.5 block">Email</label>
+                      <label htmlFor="profile-email" className="text-sm font-medium mb-1.5 block">Email</label>
                       <input
+                        id="profile-email"
                         type="email"
                         value={profile.email}
                         disabled
@@ -143,11 +159,12 @@ export default function SettingsPage() {
                       />
                     </div>
                     <button
+                      disabled={saving}
                       onClick={save}
-                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity"
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
                       {saved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-                      {saved ? 'Saved!' : 'Save Changes'}
+                      {saving ? 'Saving…' : saved ? 'Saved!' : 'Save Changes'}
                     </button>
                   </div>
                 </div>
@@ -186,15 +203,20 @@ export default function SettingsPage() {
               )}
 
               {activeTab === 'providers' && <ProviderSettings />}
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <p role="alert" className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500">
+                  {error}
+                </p>
+              )}
               {activeTab === 'security' && (
                 <div className="space-y-6">
                   <h2 className="text-xl font-semibold">Security</h2>
 
                   <div className="space-y-4">
                     <div>
-                      <label className="text-sm font-medium mb-1.5 block">Current Password</label>
+                      <label htmlFor="pw-current" className="text-sm font-medium mb-1.5 block">Current Password</label>
                       <input
+                        id="pw-current"
                         type="password"
                         value={passwords.current}
                         onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
@@ -202,8 +224,9 @@ export default function SettingsPage() {
                       />
                     </div>
                     <div>
-                      <label className="text-sm font-medium mb-1.5 block">New Password</label>
+                      <label htmlFor="pw-new" className="text-sm font-medium mb-1.5 block">New Password</label>
                       <input
+                        id="pw-new"
                         type="password"
                         value={passwords.newPassword}
                         onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
@@ -211,8 +234,9 @@ export default function SettingsPage() {
                       />
                     </div>
                     <div>
-                      <label className="text-sm font-medium mb-1.5 block">Confirm New Password</label>
+                      <label htmlFor="pw-confirm" className="text-sm font-medium mb-1.5 block">Confirm New Password</label>
                       <input
+                        id="pw-confirm"
                         type="password"
                         value={passwords.confirm}
                         onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
@@ -220,10 +244,12 @@ export default function SettingsPage() {
                       />
                     </div>
                     <button
+                      disabled={saving}
                       onClick={save}
-                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity"
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-medium text-sm hover:opacity-90 transition-opacity disabled:opacity-50"
                     >
-                      Update Password
+                      {passwordSaved ? <Check className="h-4 w-4" /> : null}
+                      {saving ? 'Updating…' : passwordSaved ? 'Password Updated!' : 'Update Password'}
                     </button>
                   </div>
 

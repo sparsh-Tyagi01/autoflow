@@ -28,20 +28,20 @@ class Connection(BaseModel):
 
 class Turn(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(max_length=64000)
 
 
 class AgentRequest(Connection):
     user_id: str = Field(pattern="^[a-f0-9]{24}$")
     conversation_id: str | None = Field(default=None, pattern="^[a-f0-9]{24}$")
-    agent_id: str | None = None
+    agent_id: str | None = Field(default=None, pattern="^[a-f0-9]{24}$")
     message: str = Field(min_length=1, max_length=64000)
     history: list[Turn] = Field(default_factory=list, max_length=20)
-    system_prompt: str = "You are a helpful assistant."
-    tools: list[str] = Field(default_factory=list)
+    system_prompt: str = Field(default="You are a helpful assistant.", max_length=16000)
+    tools: list[str] = Field(default_factory=list, max_length=20)
     search_key: SecretStr | None = None
     rag_enabled: bool = False
-    model: str
+    model: str = Field(min_length=1, max_length=200)
     temperature: float = Field(default=0.7, ge=0, le=2)
     max_tokens: int = Field(default=4096, ge=1, le=32768)
 
@@ -169,5 +169,5 @@ async def generate(request, saver, config):
             yield {"token": str(chunk.text)}
         if chunk.usage_metadata:
             for name in usage:
-                usage[name] += chunk.usage_metadata.get(name + "_tokens", 0)
+                usage[name] += chunk.usage_metadata.get(name + "_tokens") or 0
     yield {"done": True, "usage": usage}

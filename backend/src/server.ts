@@ -44,6 +44,7 @@ async function startServer() {
   async function shutdown() {
     if (stopping) return
     stopping = true
+    await new Promise<void>((resolve) => server.close(() => resolve()))
     await io.close()
     await closeQueues()
     await getRedisClient()?.close()

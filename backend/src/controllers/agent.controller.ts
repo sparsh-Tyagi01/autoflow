@@ -1,7 +1,7 @@
 import { providerSchema, modelSchema } from '../services/providers'
 import { Response } from 'express'
 
-import { z } from 'zod/v4'
+import { z } from 'zod'
 
 import { Agent } from '../models/agent.model'
 

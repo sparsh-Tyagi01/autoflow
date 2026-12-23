@@ -23,11 +23,16 @@ def authorize(authorization: str = Header(default="")):
         raise HTTPException(401, "Unauthorized")
 
 
-app = FastAPI(dependencies=[Depends(authorize)], docs_url=None, redoc_url=None, openapi_url=None)
-app.include_router(agents, prefix="/agents")
-app.include_router(rag, prefix="/rag")
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(agents, prefix="/agents", dependencies=[Depends(authorize)])
+app.include_router(rag, prefix="/rag", dependencies=[Depends(authorize)])
 
 
-@app.get("/")
+@app.get("/health")
+def health_public():
+    return {"status": "ok"}
+
+
+@app.get("/", dependencies=[Depends(authorize)])
 def health():
     return {"status": "ok"}

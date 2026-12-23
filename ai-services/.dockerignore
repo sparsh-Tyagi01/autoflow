@@ -1,0 +1,13 @@
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+chroma_db/
+qdrant_data/
+uploads/
+*.sqlite
+*.sqlite3
+*.sqlite-*
+test_runtime.py
+.git/

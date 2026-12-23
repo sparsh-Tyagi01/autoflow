@@ -96,18 +96,24 @@ export async function getDashboardStats(req: AuthRequest, res: Response) {
 
 export async function getAnalyticsHistory(req: AuthRequest, res: Response) {
   try {
-    const { type, limit = '50', offset = '0' } = req.query
+    const allowedTypes = ['chat', 'agent', 'workflow', 'rag', 'tool'] as const
+    type AnalyticsType = (typeof allowedTypes)[number]
+    const rawType = typeof req.query.type === 'string' ? req.query.type : ''
+    const type = allowedTypes.includes(rawType as AnalyticsType)
+      ? (rawType as AnalyticsType)
+      : undefined
+    const rawLimit = Number.parseInt(String(req.query.limit ?? '50'), 10)
+    const rawOffset = Number.parseInt(String(req.query.offset ?? '0'), 10)
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 50
+    const offset = Number.isFinite(rawOffset) ? Math.max(rawOffset, 0) : 0
 
-    const filter: any = { userId: req.userId }
-
-    if (type) {
-      filter.type = type
-    }
+    const filter: { userId: string; type?: AnalyticsType } = { userId: req.userId! }
+    if (type) filter.type = type
 
     const records = await Analytics.find(filter)
       .sort({ createdAt: -1 })
-      .skip(parseInt(offset as string))
-      .limit(parseInt(limit as string))
+      .skip(offset)
+      .limit(limit)
 
     const total = await Analytics.countDocuments(filter)
 

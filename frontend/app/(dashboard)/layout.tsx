@@ -26,8 +26,25 @@ export default function DashboardLayout({
     })
     return () => controller.abort()
   }, [])
-  if (failed) return <button onClick={() => location.reload()}>Connection failed. Retry</button>
-  if (!ready) return <p role="status">Loading workspace…</p>
+  if (failed) {
+    return (
+      <div className="flex h-dvh items-center justify-center p-6">
+        <button
+          onClick={() => location.reload()}
+          className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+        >
+          Connection failed. Retry
+        </button>
+      </div>
+    )
+  }
+  if (!ready) {
+    return (
+      <p role="status" className="flex h-dvh items-center justify-center text-sm text-muted-foreground">
+        Loading workspace…
+      </p>
+    )
+  }
   return (
     <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
       <Sidebar />
@@ -35,7 +52,17 @@ export default function DashboardLayout({
       <nav aria-label="Workspace" className="flex gap-4 overflow-x-auto border-b p-3 text-sm capitalize md:hidden">
         {['chat','agents','knowledge','workflows','analytics','settings'].map(route=>
           <Link key={route} href={'/'+route}>{route}</Link>)}
-        <button onClick={async()=>{await api.post('/auth/logout');location.replace('/login')}}>Logout</button>
+        <button
+          onClick={async () => {
+            try {
+              await api.post('/auth/logout')
+            } finally {
+              location.replace('/login')
+            }
+          }}
+        >
+          Logout
+        </button>
       </nav>
 
       <main className="flex-1 overflow-auto">

@@ -20,7 +20,13 @@ if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true })
 }
 
+function publicUpload(upload: { toObject: () => Record<string, unknown> }) {
+  const { path: _path, ...metadata } = upload.toObject()
+  return metadata
+}
+
 export async function uploadFile(req: AuthRequest, res: Response) {
+  let created = false
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -34,27 +40,31 @@ export async function uploadFile(req: AuthRequest, res: Response) {
         !/^[a-f0-9]{24}$/.test(req.body.agentId) ||
         !(await Agent.exists({ _id: req.body.agentId, userId: req.userId })))
     ) {
-      await fs.promises.unlink(req.file.path)
+      await fs.promises.unlink(req.file.path).catch(() => {})
       return res.sendStatus(404)
     }
     const upload = await Upload.create({
       userId: req.userId,
       filename: req.file.filename,
-      originalName: req.file.originalname,
+      originalName: path.basename(req.file.originalname),
       mimeType: req.file.mimetype,
       size: req.file.size,
       path: req.file.path,
       status: 'processing',
       agentId: req.body.agentId || null,
     })
+    created = true
 
     await enqueue(upload.id, upload.path, upload.originalName, req.userId!)
     console.log(
-      `[HTTP Controller] Enqueued ingestion task for file: ${req.file.originalname}`,
+      `[HTTP Controller] Enqueued ingestion task for file: ${upload.originalName}`,
     )
 
-    return res.status(201).json(upload)
+    return res.status(201).json(publicUpload(upload))
   } catch (error) {
+    if (!created && req.file?.path) {
+      await fs.promises.unlink(req.file.path).catch(() => {})
+    }
     console.error('Knowledge operation failed')
 
     return res.status(500).json({
@@ -69,12 +79,7 @@ export async function getUploads(req: AuthRequest, res: Response) {
       userId: req.userId,
     }).sort({ createdAt: -1 })
 
-    return res.json(
-      uploads.map((upload) => {
-        const { path: _path, ...metadata } = upload.toObject()
-        return metadata
-      }),
-    )
+    return res.json(uploads.map(publicUpload))
   } catch (error) {
     console.error('Knowledge operation failed')
 
@@ -142,6 +147,9 @@ async function enqueue(
 }
 
 export async function reindex(req: AuthRequest, res: Response) {
+  if (typeof req.params.id !== 'string' || !/^[a-f0-9]{24}$/.test(req.params.id)) {
+    return res.sendStatus(404)
+  }
   const upload = await Upload.findOneAndUpdate(
     {
       _id: req.params.id,
@@ -149,14 +157,17 @@ export async function reindex(req: AuthRequest, res: Response) {
       status: { $in: ['ready', 'failed'] },
     },
     { status: 'processing' },
-    { new: true },
+    { returnDocument: 'after' },
   )
   if (!upload) return res.sendStatus(404)
   await enqueue(upload.id, upload.path, upload.originalName, req.userId!)
-  res.status(202).json(upload)
+  res.status(202).json(publicUpload(upload))
 }
 
 export async function preview(req: AuthRequest, res: Response) {
+  if (typeof req.params.id !== 'string' || !/^[a-f0-9]{24}$/.test(req.params.id)) {
+    return res.sendStatus(404)
+  }
   const upload = await Upload.findOne({
     _id: req.params.id,
     userId: req.userId,

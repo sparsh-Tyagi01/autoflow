@@ -2,7 +2,7 @@ import { Request, Response } from 'express'
 
 import bcrypt from 'bcryptjs'
 
-import { z } from 'zod/v4'
+import { z } from 'zod'
 
 import { User } from '../models/user.model'
 
@@ -11,13 +11,13 @@ import { generateToken } from '../utils/generate-token'
 import { AuthRequest } from '../middleware/auth.middleware'
 
 const registerSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
-  email: z.email('Invalid email address'),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters'),
+  email: z.string().trim().toLowerCase().pipe(z.email('Invalid email address')),
   password: z.string().min(12, 'Password must be at least 12 characters').refine(value => Buffer.byteLength(value) <= 72, 'Password exceeds 72 bytes'),
 })
 
 const loginSchema = z.object({
-  email: z.email('Invalid email address'),
+  email: z.string().trim().toLowerCase().pipe(z.email('Invalid email address')),
   password: z.string().min(1, 'Password is required'),
 })
 
@@ -155,8 +155,10 @@ export async function logout(
     return res.status(503).json({ message: 'Could not revoke session' })
   }
 
-  res.cookie('token', '', {
-    expires: new Date(0),
+  res.clearCookie('token', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
   })
 
   return res.json({
@@ -212,7 +214,7 @@ export async function changePassword(req: AuthRequest, res: Response) {
   const updated = await User.findOneAndUpdate({ _id: user._id, password: user.password }, {
     $set: { password: await bcrypt.hash(data.data.newPassword, 12) },
     $inc: { sessionVersion: 1 },
-  }, { new: true })
+  }, { returnDocument: 'after' })
   if (!updated) return res.sendStatus(409)
   disconnectUser(user.id)
   setTokenCookie(res, generateToken(user.id, updated.sessionVersion))

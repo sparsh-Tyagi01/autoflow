@@ -58,23 +58,11 @@ export default function ChatWindow() {
   }, [fetchAgents])
 
   useEffect(() => {
-    if (!currentConversationId) return
-    const controller = new AbortController()
-    if (pending.current !== currentConversationId) {
-      api.get('/conversations/' + currentConversationId + '/messages', { signal: controller.signal })
-        .then(({ data }) => {
-          if (!pending.current && !controller.signal.aborted) setMessages(data)
-        }).catch(() => {
-          if (!controller.signal.aborted) setMessages([])
-        })
-    }
-
     const stop = () => {
       pending.current = null
       setLoading(false)
     }
-    socket.on('disconnect', stop)
-    socket.on('chat:token', (data: { conversationId: string; token: string }) => {
+    const onToken = (data: { conversationId: string; token: string }) => {
       if (pending.current !== data.conversationId) return
       useChatStore.setState((state) => {
         const lastMsg = state.messages[state.messages.length - 1]
@@ -89,9 +77,8 @@ export default function ChatWindow() {
         }
         return state
       })
-    })
-
-    socket.on('chat:end', (data: { conversationId: string; message: string }) => {
+    }
+    const onEnd = (data: { conversationId: string; message: string }) => {
       if (pending.current !== data.conversationId) return
       stop()
       useChatStore.setState((state) => {
@@ -107,9 +94,8 @@ export default function ChatWindow() {
         }
         return state
       })
-    })
-
-    socket.on('chat:error', (data: { conversationId?: string; error: string }) => {
+    }
+    const onError = (data: { conversationId?: string; error: string }) => {
       if (!pending.current || (data.conversationId && data.conversationId !== pending.current)) return
       stop()
       useChatStore.setState((state) => {
@@ -125,17 +111,41 @@ export default function ChatWindow() {
         }
         return state
       })
-    })
+    }
+
+    socket.on('disconnect', stop)
+    socket.on('chat:token', onToken)
+    socket.on('chat:end', onEnd)
+    socket.on('chat:error', onError)
 
     return () => {
-      controller.abort()
       socket.off('disconnect', stop)
+      socket.off('chat:token', onToken)
+      socket.off('chat:end', onEnd)
+      socket.off('chat:error', onError)
       if (pending.current) socket.emit('chat:cancel')
       stop()
-      socket.off('chat:start')
-      socket.off('chat:token')
-      socket.off('chat:end')
-      socket.off('chat:error')
+    }
+  }, [setLoading])
+
+  useEffect(() => {
+    if (!currentConversationId) return
+    const controller = new AbortController()
+    if (pending.current !== currentConversationId) {
+      api.get('/conversations/' + currentConversationId + '/messages', { signal: controller.signal })
+        .then(({ data }) => {
+          if (!pending.current && !controller.signal.aborted) setMessages(data)
+        }).catch(() => {
+          if (!controller.signal.aborted) setMessages([])
+        })
+    }
+    return () => {
+      controller.abort()
+      if (pending.current && pending.current !== currentConversationId) {
+        socket.emit('chat:cancel')
+        pending.current = null
+        setLoading(false)
+      }
     }
   }, [currentConversationId, setLoading, setMessages])
 

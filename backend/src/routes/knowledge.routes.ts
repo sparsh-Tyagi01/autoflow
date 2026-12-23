@@ -17,10 +17,22 @@ import { protect } from '../middleware/auth.middleware'
 const storage = multer.diskStorage({
   destination: process.env.UPLOAD_DIR || path.join(__dirname, '../../uploads'),
   filename: (req, file, cb) => {
-    const uniqueName = `${crypto.randomUUID()}-${file.originalname}`
+    const safeName = path
+      .basename(file.originalname)
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+    const uniqueName = `${crypto.randomUUID()}-${safeName}`
     cb(null, uniqueName)
   },
 })
+
+const allowedTypes = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'text/plain',
+  'text/markdown',
+  'text/x-markdown',
+]
+const allowedExtensions = ['.pdf', '.docx', '.txt', '.md']
 
 const upload = multer({
   storage,
@@ -28,17 +40,14 @@ const upload = multer({
     fileSize: 50 * 1024 * 1024, // 50MB
   },
   fileFilter: (req, file, cb) => {
-    const allowedTypes = [
-      'application/pdf',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'text/plain',
-      'text/markdown',
-    ]
-
-    if (allowedTypes.includes(file.mimetype)) {
+    const ext = path.extname(file.originalname).toLowerCase()
+    const mimeOk = allowedTypes.includes(file.mimetype) || file.mimetype === ''
+    if (allowedExtensions.includes(ext) && mimeOk) {
       cb(null, true)
     } else {
-      cb(new Error('File type not supported'))
+      const error = new Error('File type not supported') as Error & { status?: number }
+      error.status = 415
+      cb(error)
     }
   },
 })
